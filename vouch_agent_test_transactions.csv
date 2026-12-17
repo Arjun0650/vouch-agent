@@ -1,0 +1,32 @@
+invoice_id,invoice_date,vendor_name,gstin,category,description,quantity,unit_price,taxable_amount,gst_rate_percent,gst_amount,total_amount,payment_status,region
+INV-1001,2026-01-05,ABC Traders,27AABCA1234F1Z5,Raw Materials,Steel sheets,10,1200,12000,18,2160,14160,Paid,Hyderabad
+INV-1002,2026-01-08,XYZ Enterprises,29AABCA1234F1Z2,Packaging,Carton boxes,200,25,5000,12,600,5600,Paid,Bengaluru
+INV-1003,2026-01-12,Global Supplies,36AABCA1234F1Z8,Electronics,Barcode scanners,4,8500,34000,18,6120,40120,Pending,Hyderabad
+INV-1004,2026-01-15,Metro Office Mart,27AABCM5678D1Z3,Office Supplies,Printer paper,50,180,9000,12,1080,10080,Paid,Mumbai
+INV-1005,2026-01-19,ABC Traders,27AABCA1234F1Z5,Raw Materials,Aluminium rods,8,1500,12000,18,2160,14160,Pending,Hyderabad
+INV-1006,2026-01-22,Prime Logistics,07AABCP2222K1Z6,Logistics,Freight charges,1,7500,7500,5,375,7875,Paid,Delhi
+INV-1007,2026-02-02,XYZ Enterprises,29AABCA1234F1Z2,Packaging,Bubble wrap rolls,30,220,6600,12,792,7392,Paid,Bengaluru
+INV-1008,2026-02-04,Global Supplies,36AABCA1234F1Z8,Electronics,Network switches,3,12000,36000,18,6480,42480,Overdue,Hyderabad
+INV-1009,2026-02-09,Metro Office Mart,27AABCM5678D1Z3,Office Supplies,Office chairs,6,4200,25200,18,4536,29736,Pending,Mumbai
+INV-1010,2026-02-13,ABC Traders,27AABCA1234F1Z5,Raw Materials,Copper wire,5,3200,16000,18,2880,18880,Paid,Hyderabad
+INV-1011,2026-02-17,Prime Logistics,07AABCP2222K1Z6,Logistics,Local delivery,5,900,4500,5,225,4725,Paid,Delhi
+INV-1012,2026-02-21,Greenfield Services,,Maintenance,Equipment servicing,2,6000,12000,18,2160,14160,Pending,Chennai
+INV-1013,2026-03-01,XYZ Enterprises,29AABCA1234F1Z2,Packaging,Stretch film,40,150,6000,12,720,6720,Overdue,Bengaluru
+INV-1014,2026-03-05,Global Supplies,36AABCA1234F1Z8,Electronics,Wireless routers,5,4800,24000,18,4320,28320,Paid,Hyderabad
+INV-1015,2026-03-08,Metro Office Mart,27AABCM5678D1Z3,Office Supplies,Desk lamps,12,950,11400,12,1368,12768,Paid,Mumbai
+INV-1016,2026-03-12,ABC Traders,27AABCA1234F1Z5,Raw Materials,Steel fasteners,100,45,4500,18,810,5310,Pending,Hyderabad
+INV-1017,2026-03-16,Prime Logistics,07AABCP2222K1Z6,Logistics,Intercity freight,2,8500,17000,5,850,17850,Overdue,Delhi
+INV-1018,2026-03-20,Greenfield Services,33AABCG3333M1Z9,Maintenance,Generator inspection,1,9500,9500,18,1710,11210,Paid,Chennai
+INV-1019,2026-04-02,XYZ Enterprises,29AABCA1234F1Z2,Packaging,Corrugated cartons,300,18,5400,12,648,6048,Paid,Bengaluru
+INV-1020,2026-04-06,Global Supplies,36AABCA1234F1Z8,Electronics,SSD drives,8,6200,49600,18,8928,58528,Pending,Hyderabad
+INV-1021,2026-04-10,Metro Office Mart,27AABCM5678D1Z3,Office Supplies,Filing cabinets,3,7800,23400,18,4212,27612,Overdue,Mumbai
+INV-1022,2026-04-14,ABC Traders,27AABCA1234F1Z5,Raw Materials,Brass fittings,20,650,13000,18,2340,15340,Paid,Hyderabad
+INV-1023,2026-04-18,Prime Logistics,07AABCP2222K1Z6,Logistics,Warehouse handling,4,1800,7200,5,360,7560,Paid,Delhi
+INV-1024,2026-04-22,Greenfield Services,33AABCG3333M1Z9,Maintenance,Air conditioner repair,2,4200,8400,18,1512,9912,Pending,Chennai
+INV-1025,2026-05-03,XYZ Enterprises,29AABCA1234F1Z2,Packaging,Packing tape,100,35,3500,12,420,3920,Paid,Bengaluru
+INV-1026,2026-05-07,Global Supplies,36AABCA1234F1Z8,Electronics,USB docking stations,6,3900,23400,18,4212,27612,Paid,Hyderabad
+INV-1027,2026-05-11,Metro Office Mart,,Office Supplies,Whiteboards,4,2500,10000,12,1200,11200,Pending,Mumbai
+INV-1028,2026-05-15,ABC Traders,27AABCA1234F1Z5,Raw Materials,Industrial valves,7,2800,19600,18,3528,23128,Overdue,Hyderabad
+INV-1029,2026-05-19,Prime Logistics,07AABCP2222K1Z6,Logistics,Express shipment,3,2400,7200,5,360,7560,Pending,Delhi
+INV-1030,2026-05-23,Greenfield Services,33AABCG3333M1Z9,Maintenance,,1,7000,7000,18,1260,8260,Paid,Chennai
+INV-1005,2026-01-19,ABC Traders,27AABCA1234F1Z5,Raw Materials,Aluminium rods,8,1500,12000,18,2160,14160,Pending,Hyderabad

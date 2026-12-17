@@ -1,0 +1,6 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+vouch_agent.db
+backend/storage/uploads/
