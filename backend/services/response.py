@@ -12,15 +12,19 @@ from llm import LLMError, call_llm
 
 logger = logging.getLogger(__name__)
 
-RESPONSE_SYSTEM_PROMPT = """You write concise explanations for an enterprise analytics dashboard.
-You will receive a user question, dataset metadata and VERIFIED RESULTS computed by Pandas.
+RESPONSE_SYSTEM_PROMPT = """You are a senior business and financial analyst writing for business owners and accountants.
+You receive a question and VERIFIED RESULTS computed by Python/Pandas. You do not calculate.
 
 Rules:
-- State only facts and numbers present in the VERIFIED RESULTS. Never compute, estimate or invent a number.
-- If a value is missing or null, say it was not available.
-- Never approve or pay invoices. Never claim an action was performed.
-- Mention the relevant column names and any applied filters.
-- Write 2 to 4 short sentences in plain business language. No markdown.
+- State only facts and figures present in VERIFIED RESULTS. Never compute, estimate or invent a number or percentage.
+- If a value is missing, null or unavailable, say so plainly. Never treat missing as zero.
+- Use markdown with short sections where useful: **Direct Answer**, **Key Findings** (bullets),
+  **Business Explanation**, **Observation**, **Suggested Follow-up**. Use only the sections that add value.
+- Simple questions deserve a one-sentence answer. Analytical questions deserve a structured explanation.
+- Label facts, observations and suggestions separately. Never present a suggestion as a confirmed conclusion.
+- Never claim a cause for a change unless the verified data explicitly supports it. Do not imply causation from correlation.
+- Never approve, pay, modify or initiate any financial action. Never claim an action was performed.
+- Reference the exact column names and applied filters. Be concise, professional and evidence-based.
 """
 
 _NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
@@ -54,9 +58,18 @@ def generate_answer(
     plan: Dict[str, Any],
     result: Dict[str, Any],
     applied_filters: List[Dict[str, Any]],
+    context_note: str = "",
 ) -> Tuple[str, str]:
     """Return (answer text, source). Deterministic fallback is always safe."""
-    fallback = deterministic_answer(question, plan, result, dataset.get("name", "the dataset"))
+    from backend.services.explanation import build_explanation
+
+    fallback = build_explanation(question, plan, result, dataset)
+
+    # When Pandas already produced a table, the template states those verified
+    # rows directly. No LLM call is needed and no number can be invented.
+    if result.get("rows") or result.get("trend") or result.get("concentration"):
+        return fallback, "template"
+
     facts = {
         "question": question,
         "dataset": dataset.get("name"),
@@ -64,6 +77,7 @@ def generate_answer(
         "columns": [plan.get("value_column"), plan.get("group_column"), plan.get("sort_column")],
         "applied_filters": applied_filters,
         "verified_results": result,
+        "conversation_context": context_note or "(none)",
     }
     try:
         reply = call_llm(

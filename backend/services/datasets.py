@@ -88,6 +88,20 @@ def to_json_safe(value: Any) -> Any:
     return text[:500]
 
 
+def _looks_like_date(series: pd.Series, name: str) -> bool:
+    hints = ("date", "time", "month", "year", "period", "posted")
+    if not any(hint in name.lower() for hint in hints):
+        return False
+    sample = series.dropna().head(200)
+    if sample.empty:
+        return False
+    try:
+        parsed = pd.to_datetime(sample, errors="coerce", format="mixed")
+    except (TypeError, ValueError):
+        return False
+    return bool(parsed.notna().mean() >= 0.6)
+
+
 def classify_dtype(series: pd.Series) -> str:
     if pd.api.types.is_bool_dtype(series):
         return "boolean"
@@ -95,6 +109,8 @@ def classify_dtype(series: pd.Series) -> str:
         return "datetime"
     if pd.api.types.is_numeric_dtype(series):
         return "numeric"
+    if _looks_like_date(series, str(series.name or "")):
+        return "date"
     return "text"
 
 
@@ -195,18 +211,21 @@ def suggested_questions(dataset: Dict[str, Any]) -> List[str]:
     categorical = [c["name"] for c in columns if c.get("dtype") in ("text", "boolean")]
     all_names = [c["name"] for c in columns]
 
+    dates = [c["name"] for c in columns if c.get("dtype") in ("date", "datetime")]
     questions = ["How many records are present?"]
+    if numeric and categorical:
+        questions.append(f"Which {categorical[0]} accounts for most of the {numeric[0]}?")
     if numeric:
         questions.append(f"Calculate the total {numeric[0]}.")
         questions.append(f"What is the average {numeric[0]}?")
+    if dates and numeric:
+        questions.append(f"How has {numeric[0]} changed by month?")
+    if numeric and dates:
+        questions.append(f"How much did we spend this month compared with last month?")
     if categorical:
         questions.append(f"Which {categorical[0]} has the highest value?")
-    questions.append("Find duplicate records.")
     questions.append("Identify missing values.")
-    if len(categorical) >= 2:
-        questions.append(f"Compare {categorical[0]} and {categorical[1]}.")
-    elif numeric and categorical:
-        questions.append(f"Show the top 10 rows by {numeric[0]}.")
+    questions.append("Find duplicate records.")
     if all_names:
         questions.append(f"List the columns in this dataset ({len(all_names)} total).")
     return questions[:8]

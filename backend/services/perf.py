@@ -24,17 +24,27 @@ class StageTimer:
         self.stages[name] = round((time.perf_counter() - self._start) * 1000, 2)
         self.fields.update({key: value for key, value in fields.items() if key != "question"})
 
-    def finish(self, tier: str, source: str, record_count: int = 0) -> None:
+    def finish(
+        self,
+        tier: str,
+        source: str,
+        record_count: int = 0,
+        intent: str = "",
+        cache_hits: int = 0,
+    ) -> None:
         total = round((time.perf_counter() - self._start) * 1000, 2)
         details = " ".join(f"{key}={value}ms" for key, value in self.stages.items())
         extras = " ".join(f"{key}={value}" for key, value in self.fields.items())
         logger.info(
-            "chat.perf dataset=%s tier=%s source=%s records=%s total_ms=%s stages=[%s] %s",
+            "chat.perf dataset=%s intent=%s tier=%s source=%s records=%s "
+            "total_ms=%s cache_hits=%s stages=[%s] %s",
             self.dataset_id,
+            intent or "unknown",
             tier,
             source,
             record_count,
             total,
+            cache_hits,
             details,
             extras,
         )

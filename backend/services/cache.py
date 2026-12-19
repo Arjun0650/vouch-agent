@@ -27,6 +27,7 @@ class DatasetCache:
         self._metadata: Dict[Tuple[str, int], Tuple[float, Dict[str, Any]]] = {}
         self._lists: Dict[str, Tuple[float, list]] = {}
         self._frames: "OrderedDict[Tuple[Any, ...], pd.DataFrame]" = OrderedDict()
+        self._frame_hits = 0
 
     @staticmethod
     def _ttl() -> float:
@@ -93,6 +94,7 @@ class DatasetCache:
         with self._lock:
             frame = self._frames.get(key)
             if frame is not None:
+                self._frame_hits += 1
                 self._frames.move_to_end(key)
                 return (frame, True) if return_hit else frame
         frame = datasets_service.load_dataframe(dataset)
@@ -121,6 +123,7 @@ class DatasetCache:
             self._metadata.clear()
             self._lists.clear()
             self._frames.clear()
+            self._frame_hits = 0
 
     def stats(self) -> Dict[str, int]:
         with self._lock:
@@ -128,6 +131,7 @@ class DatasetCache:
                 "metadata_entries": len(self._metadata),
                 "frame_entries": len(self._frames),
                 "list_entries": len(self._lists),
+                "frame_hits": self._frame_hits,
             }
 
 

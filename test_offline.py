@@ -372,5 +372,18 @@ class TestDatabaseAndAPI(TempDBMixin, unittest.TestCase):
                 self.assertNotIn("Traceback", response.text)
 
 
+class TestFrontendWaitingState(unittest.TestCase):
+    """Static check: waiting state is keyed by conversation, not global."""
+
+    def test_pending_state_is_per_conversation(self) -> None:
+        root = Path(__file__).resolve().parent
+        state_src = (root / "frontend/js/state.js").read_text(encoding="utf-8")
+        assistant_src = (root / "frontend/js/pages/assistant.js").read_text(encoding="utf-8")
+        self.assertIn("pending:", state_src)
+        self.assertIn("state.pending[state.activeConversationId || 'new']", assistant_src)
+        self.assertNotIn("Checking with Pandas", assistant_src)
+        self.assertIn("Thinking</", assistant_src.replace(" ", ""))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 
 from backend.services.datasets import to_json_safe
+from backend.services.financial import format_money
 
 SUPPORTED = {
     "count",
@@ -98,7 +99,27 @@ def _coerce_value(value: Any, column: pd.Series) -> Any:
     return text
 
 
-def validate_plan(raw: Any, frame: pd.DataFrame) -> Dict[str, Any]:
+def find_date_column(frame: pd.DataFrame) -> Optional[str]:
+    """Find a usable date column by value content, then by name hint."""
+    hints = ("date", "time", "month", "year", "period", "posted", "created")
+    for column in frame.columns:
+        lowered = str(column).lower()
+        if any(hint in lowered for hint in hints):
+            parsed = pd.to_datetime(frame[column], errors="coerce", format="mixed")
+            if parsed.notna().mean() >= 0.6:
+                return str(column)
+    for column in frame.columns:
+        parsed = pd.to_datetime(frame[column], errors="coerce", format="mixed")
+        if parsed.notna().mean() >= 0.9 and frame[column].nunique() > 3:
+            return str(column)
+    return None
+
+
+def validate_plan(
+    raw: Any,
+    frame: pd.DataFrame,
+    extra_filters: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """Strictly validate a proposed plan against the real dataframe schema."""
     if not isinstance(raw, dict):
         raise AnalysisError("The analysis plan was not a valid object.")
@@ -127,6 +148,15 @@ def validate_plan(raw: Any, frame: pd.DataFrame) -> Dict[str, Any]:
     value_column = resolve("value_column")
     group_column = resolve("group_column")
     sort_column = resolve("sort_column") or resolve("sort")
+    date_column = resolve("date_column") or resolve("date")
+
+    if operation in ("period", "trend", "period_compare") and date_column is None:
+        date_column = find_date_column(frame)
+    if operation in ("compare", "concentration", "insights") and group_column is None:
+        group_column = next(
+            (c for c in columns if not pd.api.types.is_numeric_dtype(frame[c])),
+            columns[0] if columns else None,
+        )
 
     if operation in AGGREGATIONS and value_column is None:
         value_column = next(
@@ -162,35 +192,49 @@ def validate_plan(raw: Any, frame: pd.DataFrame) -> Dict[str, Any]:
     if operation == "distinct" and value_column is None:
         value_column = group_column or (columns[0] if columns else None)
 
+    granularity = str(raw.get("granularity") or "month").strip().lower()
+    if granularity not in {"day", "week", "month", "quarter", "year"}:
+        granularity = "month"
+
+    def clean_values(value: Any) -> List[Any]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            value = [value]
+        return [item for item in value if item is not None and str(item).strip() != ""]
+
+    group_values = clean_values(raw.get("group_values") or raw.get("compare_values"))
+
     filters: List[Dict[str, Any]] = []
     raw_filters = raw.get("filters") or []
     if isinstance(raw_filters, dict):
         raw_filters = [raw_filters]
-    if isinstance(raw_filters, list):
-        for item in raw_filters:
-            if not isinstance(item, dict):
-                continue
-            column = _match_column(item.get("column"), columns)
-            if column is None:
-                raise AnalysisError(
-                    f"'{item.get('column')}' is not a column in this dataset. "
-                    f"Available columns: {', '.join(columns)}."
-                )
-            operator = str(item.get("operator") or "eq").strip().lower().replace("=", "eq")
-            operator = {
-                "==": "eq",
-                "!=": "ne",
-                ">": "gt",
-                ">=": "gte",
-                "<": "lt",
-                "<=": "lte",
-            }.get(operator, operator)
-            if operator not in FILTER_OPERATORS:
-                raise AnalysisError(f"Unsupported filter operator: {operator}.")
-            value = _coerce_value(item.get("value"), frame[column])
-            if value is None:
-                raise AnalysisError("A filter is missing its value.")
-            filters.append({"column": column, "operator": operator, "value": value})
+    if not isinstance(raw_filters, list):
+        raw_filters = []
+
+    def parse_filter(item: Any) -> Dict[str, Any]:
+        if not isinstance(item, dict):
+            raise AnalysisError("A filter must be an object.")
+        column = _match_column(item.get("column"), columns)
+        if column is None:
+            raise AnalysisError(
+                f"'{item.get('column')}' is not a column in this dataset. "
+                f"Available columns: {', '.join(columns)}."
+            )
+        operator = str(item.get("operator") or "eq").strip().lower().replace("=", "eq")
+        operator = {
+            "==": "eq", "!=": "ne", ">": "gt", ">=": "gte", "<": "lt", "<=": "lte",
+        }.get(operator, operator)
+        if operator not in FILTER_OPERATORS:
+            raise AnalysisError(f"Unsupported filter operator: {operator}.")
+        value = _coerce_value(item.get("value"), frame[column])
+        if value is None:
+            raise AnalysisError("A filter is missing its value.")
+        return {"column": column, "operator": operator, "value": value}
+
+    filters = [parse_filter(item) for item in raw_filters]
+    if extra_filters:
+        filters.extend(parse_filter(item) for item in extra_filters)
 
     try:
         limit = int(raw.get("limit") or 10)
@@ -205,6 +249,9 @@ def validate_plan(raw: Any, frame: pd.DataFrame) -> Dict[str, Any]:
         "value_column": value_column,
         "group_column": group_column,
         "sort_column": sort_column,
+        "date_column": date_column,
+        "granularity": granularity,
+        "group_values": group_values,
         "filters": filters,
         "limit": limit,
         "ascending": ascending,
@@ -249,6 +296,231 @@ def _rows(frame: pd.DataFrame, limit: int) -> List[Dict[str, Any]]:
         {key: to_json_safe(value) for key, value in row.items()}
         for row in frame.head(limit).to_dict(orient="records")
     ]
+
+
+_PERIOD_FREQ = {"day": "D", "week": "W", "month": "M", "quarter": "Q", "year": "Y"}
+
+
+def _period_result(frame: pd.DataFrame, plan: Dict[str, Any], work: pd.DataFrame, operation: str) -> Dict[str, Any]:
+    date_column = plan["date_column"]
+    if not date_column:
+        raise AnalysisError("No date column is available for a period analysis.")
+    parsed = pd.to_datetime(work[date_column], errors="coerce", format="mixed")
+    if parsed.isna().all():
+        raise AnalysisError(f"Dates in '{date_column}' could not be parsed.")
+    valid = work[parsed.notna()].copy()
+    periods = parsed[parsed.notna()].dt.to_period(_PERIOD_FREQ[plan["granularity"]]).astype(str)
+    valid["__period"] = periods.values
+    value_column = plan.get("value_column")
+    if value_column:
+        grouped = valid.groupby("__period", sort=True)[value_column].sum()
+        excluded_missing = int(valid[value_column].isna().sum())
+    else:
+        grouped = valid.groupby("__period", sort=True).size()
+        excluded_missing = 0
+
+    rows = []
+    previous = None
+    for key, value in grouped.items():
+        numeric = float(value) if pd.notna(value) else None
+        change = change_pct = None
+        if previous is not None and numeric is not None and previous != 0:
+            change = numeric - previous
+            change_pct = change / abs(previous) * 100
+        rows.append(
+            {"period": str(key), "value": numeric, "change": change, "change_pct": change_pct}
+        )
+        if numeric is not None:
+            previous = numeric
+    return {
+        "operation": operation,
+        "rows": rows,
+        "date_column": date_column,
+        "value_column": value_column,
+        "granularity": plan["granularity"],
+        "record_count": int(len(valid)),
+        "excluded_dates": int(parsed.isna().sum()),
+        "excluded_missing": excluded_missing,
+        "total": float(grouped.sum()),
+    }
+
+
+def _period_compare_result(frame: pd.DataFrame, plan: Dict[str, Any], work: pd.DataFrame) -> Dict[str, Any]:
+    date_column = plan["date_column"]
+    if not date_column:
+        raise AnalysisError("No date column is available for a period comparison.")
+    parsed = pd.to_datetime(work[date_column], errors="coerce", format="mixed")
+    if parsed.isna().all():
+        raise AnalysisError(f"Dates in '{date_column}' could not be parsed.")
+    anchor = parsed.max()
+    freq = _PERIOD_FREQ[plan["granularity"]]
+    current_period = anchor.to_period(freq)
+    previous_period = current_period - 1
+    period_labels = parsed.dt.to_period(freq)
+    current_mask = period_labels == current_period
+    previous_mask = period_labels == previous_period
+    value_column = plan.get("value_column")
+    if value_column:
+        current = float(work.loc[current_mask, value_column].dropna().sum())
+        previous_available = bool(previous_mask.any())
+        previous = (
+            float(work.loc[previous_mask, value_column].dropna().sum())
+            if previous_available else None
+        )
+        excluded_missing = int(work.loc[current_mask, value_column].isna().sum())
+    else:
+        current = float(current_mask.sum())
+        previous_available = bool(previous_mask.any())
+        previous = float(previous_mask.sum()) if previous_available else None
+        excluded_missing = 0
+    change = None if previous is None else current - previous
+    change_pct = (
+        None if previous in (None, 0) else change / abs(previous) * 100
+    )
+    return {
+        "operation": "period_compare",
+        "rows": [
+            {"period": str(current_period), "label": "current", "value": current},
+            {"period": str(previous_period), "label": "previous", "value": previous},
+        ],
+        "date_column": date_column,
+        "value_column": value_column,
+        "granularity": plan["granularity"],
+        "current": current,
+        "previous": previous,
+        "change": change,
+        "change_pct": change_pct,
+        "previous_available": previous_available,
+        "record_count": int(current_mask.sum()),
+        "excluded_dates": int(parsed.isna().sum()),
+        "excluded_missing": excluded_missing,
+    }
+
+
+def _grouped_values(work: pd.DataFrame, group_column: str, value_column: Optional[str]) -> pd.Series:
+    if value_column:
+        return work.groupby(group_column, dropna=False)[value_column].sum()
+    return work.groupby(group_column, dropna=False).size()
+
+
+def _compare_result(work: pd.DataFrame, plan: Dict[str, Any]) -> Dict[str, Any]:
+    group_column = plan["group_column"]
+    value_column = plan.get("value_column")
+    requested = plan.get("group_values") or []
+    if not requested:
+        raise AnalysisError("I need the names of the items to compare.")
+    present = [value for value in requested if work[group_column].isin([value]).any()]
+    if not present:
+        raise AnalysisError(
+            f"None of the requested values appear in '{group_column}'."
+        )
+    subset = work[work[group_column].isin(present)]
+    grouped = _grouped_values(subset, group_column, value_column)
+    total = float(grouped.sum())
+    rows = []
+    for value in present:
+        numeric = float(grouped.get(value, 0)) if value_column else int(grouped.get(value, 0))
+        share = numeric / total * 100 if total else None
+        rows.append({"group": to_json_safe(value), "value": numeric, "share_pct": share})
+    return {
+        "operation": "compare",
+        "group_column": group_column,
+        "value_column": value_column,
+        "rows": rows,
+        "total": total,
+        "record_count": int(len(subset)),
+        "missing_groups": [value for value in requested if value not in present],
+    }
+
+
+def _concentration_result(work: pd.DataFrame, plan: Dict[str, Any]) -> Dict[str, Any]:
+    group_column = plan["group_column"]
+    value_column = plan.get("value_column")
+    grouped = _grouped_values(work, group_column, value_column).sort_values(ascending=False)
+    total = float(grouped.sum())
+    rows = []
+    cumulative = 0.0
+    for key, value in grouped.head(plan["limit"]).items():
+        numeric = float(value)
+        cumulative += numeric
+        rows.append(
+            {
+                "group": to_json_safe(key),
+                "value": numeric,
+                "share_pct": numeric / total * 100 if total else None,
+                "cumulative_pct": cumulative / total * 100 if total else None,
+            }
+        )
+    top_share = rows[0]["share_pct"] if rows else None
+    two_share = sum(row["value"] for row in rows[:2]) / total * 100 if total else None
+    return {
+        "operation": "concentration",
+        "group_column": group_column,
+        "value_column": value_column,
+        "rows": rows,
+        "total": total,
+        "top_share_pct": top_share,
+        "top2_share_pct": two_share,
+        "record_count": int(len(work)),
+    }
+
+
+def _insights_result(frame: pd.DataFrame, plan: Dict[str, Any], work: pd.DataFrame) -> Dict[str, Any]:
+    numeric = [
+        str(column) for column in work.columns
+        if pd.api.types.is_numeric_dtype(work[column])
+    ]
+    categorical = [
+        str(column) for column in work.columns
+        if not pd.api.types.is_numeric_dtype(work[column])
+    ]
+    value_column = plan.get("value_column") or (numeric[0] if numeric else None)
+    group_column = plan.get("group_column") or (categorical[0] if categorical else None)
+    date_column = plan.get("date_column") or find_date_column(work)
+
+    concentration = []
+    if group_column:
+        concentration = _concentration_result(work, {**plan, "group_column": group_column,
+                                                     "value_column": value_column, "limit": 5})["rows"]
+
+    trend = []
+    if date_column and value_column:
+        trend = _period_result(
+            work,
+            {**plan, "date_column": date_column, "value_column": value_column,
+             "granularity": "month"},
+            work,
+            "trend",
+        )["rows"][-6:]
+
+    outliers = {}
+    if value_column:
+        series = work[value_column].dropna()
+        if len(series) >= 4:
+            q1, q3 = series.quantile(0.25), series.quantile(0.75)
+            iqr = q3 - q1
+            threshold = float(q3 + 1.5 * iqr)
+            count = int((series > threshold).sum())
+            outliers = {
+                "column": value_column,
+                "upper_threshold": round(threshold, 2),
+                "count": count,
+                "pct_of_records": round(count / len(series) * 100, 2),
+            }
+
+    return {
+        "operation": "insights",
+        "record_count": int(len(work)),
+        "columns_used": [column for column in (value_column, group_column, date_column) if column],
+        "total_value": float(work[value_column].dropna().sum()) if value_column else None,
+        "concentration": concentration,
+        "trend": trend,
+        "outliers": outliers,
+        "data_quality": {
+            "missing_values": int(work.isna().sum().sum()),
+            "duplicate_rows": int(work.duplicated().sum()),
+        },
+    }
 
 
 def execute_plan(frame: pd.DataFrame, plan: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
@@ -374,6 +646,21 @@ def execute_plan(frame: pd.DataFrame, plan: Dict[str, Any]) -> Tuple[Dict[str, A
             }
         )
 
+    elif operation in ("period", "trend"):
+        result = _period_result(frame, plan, work, operation)
+
+    elif operation == "period_compare":
+        result = _period_compare_result(frame, plan, work)
+
+    elif operation == "compare":
+        result = _compare_result(work, plan)
+
+    elif operation == "concentration":
+        result = _concentration_result(work, plan)
+
+    elif operation == "insights":
+        result = _insights_result(frame, plan, work)
+
     else:  # columns
         result.update(
             {
@@ -386,8 +673,19 @@ def execute_plan(frame: pd.DataFrame, plan: Dict[str, Any]) -> Tuple[Dict[str, A
     return result, applied
 
 
-def deterministic_answer(question: str, plan: Dict[str, Any], result: Dict[str, Any], dataset_name: str) -> str:
-    """Grounded fallback wording, using only numbers produced by Pandas."""
+def deterministic_answer(
+    question: str,
+    plan: Dict[str, Any],
+    result: Dict[str, Any],
+    dataset_name: str,
+    currency: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Grounded wording, using only numbers produced by Pandas."""
+    def money(value: Any) -> str:
+        if value is None:
+            return "not available"
+        return format_money(value, currency) if currency else f"{float(value):,.2f}"
+
     operation = plan["operation"]
     dataset_rows = result.get("dataset_rows", result.get("record_count", 0))
     base = f"Based on {dataset_rows:,} records from {dataset_name}:"
@@ -440,6 +738,91 @@ def deterministic_answer(question: str, plan: Dict[str, Any], result: Dict[str, 
         return f"This dataset has {result['column_count']} columns: {', '.join(result['columns'])}."
     if operation in ("filter", "sort"):
         return f"{len(result['rows'])} row(s) shown from {result['record_count']:,} matching records."
+
+    if operation in ("period", "trend"):
+        rows = result["rows"]
+        if not rows:
+            return "No dated records were available for a period analysis."
+        lines = [f"**Direct Answer:** {len(rows)} {result['granularity']}(ly) periods were found for '{result['value_column'] or result['date_column']}'."]
+        lines.append("**Key Findings**")
+        for row in rows[-5:]:
+            change = (
+                f", {row['change_pct']:+.2f}% vs prior period"
+                if row.get("change_pct") is not None else ""
+            )
+            lines.append(f"- {row['period']}: {money(row['value'])}{change}" if row["value"] is not None else f"- {row['period']}: not available")
+        lines.append(f"**Business Explanation**\nGrouped by {result['date_column']} and calculated from {result['record_count']:,} valid records.")
+        if result.get("excluded_dates"):
+            lines.append(f"**Observation**\n{result['excluded_dates']:,} records with unparseable dates were excluded.")
+        return "\n\n".join(lines)
+
+    if operation == "period_compare":
+        if not result.get("previous_available"):
+            return (
+                f"**Direct Answer:** {money(result['current'])} in {result['rows'][0]['period']}. "
+                f"**Observation**\nNo comparable data was available for {result['rows'][1]['period']}, "
+                "so a change cannot be calculated."
+            )
+        direction = "increase" if (result.get("change") or 0) >= 0 else "decrease"
+        lines = [
+            f"**Direct Answer:** {money(result['current'])} in {result['rows'][0]['period']}, "
+            f"a {abs(result['change_pct']):.2f}% {direction} from {money(result['previous'])} "
+            f"in {result['rows'][1]['period']}.",
+            "**Key Findings**",
+            f"- Current period: {money(result['current'])}",
+            f"- Previous period: {money(result['previous'])}",
+            f"- Change: {money(result['change'])} ({result['change_pct']:+.2f}%)",
+            f"**Business Explanation**\nCompared consecutive {result['granularity']}ly periods using {result['date_column']}.",
+        ]
+        return "\n\n".join(lines)
+
+    if operation in ("compare", "concentration"):
+        rows = result["rows"]
+        if not rows:
+            return "No values were available for this comparison."
+        lines = ["**Direct Answer:**"]
+        if operation == "concentration":
+            lines[0] += (
+                f"'{rows[0]['group']}' accounts for {rows[0]['share_pct']:.2f}% of "
+                f"'{result['value_column']}'." if rows[0].get("share_pct") is not None
+                else f"'{rows[0]['group']}' leads the ranking."
+            )
+        else:
+            lines[0] += f"Compared {len(rows)} values of '{result['group_column']}'."
+        lines.append("**Key Findings**")
+        for row in rows:
+            share = f" ({row['share_pct']:.2f}%)" if row.get("share_pct") is not None else ""
+            lines.append(f"- {row['group']}: {money(row['value'])}{share}")
+        lines.append(
+            f"**Business Explanation**\nBased on {result['record_count']:,} records from '{result['group_column']}'."
+        )
+        return "\n\n".join(lines)
+
+    if operation == "insights":
+        concentration = result["concentration"]
+        outliers = result.get("outliers") or {}
+        lines = [
+            f"**Direct Answer:** {result['record_count']:,} records were reviewed across "
+            f"{len(result['columns_used'])} analysed fields."
+        ]
+        lines.append("**Key Findings**")
+        if concentration:
+            for row in concentration[:3]:
+                share = f" ({row['share_pct']:.2f}%)" if row.get("share_pct") is not None else ""
+                lines.append(f"- {row['group']}: {money(row['value'])}{share}")
+        if outliers.get("count"):
+            lines.append(
+                f"- {outliers['count']:,} values in '{outliers['column']}' exceed the "
+                f"statistical threshold of {outliers['upper_threshold']:,.2f}."
+            )
+        lines.append("**Observation**")
+        lines.append(
+            f"Missing values: {result['data_quality']['missing_values']:,}; "
+            f"duplicate rows: {result['data_quality']['duplicate_rows']:,}. "
+            "These are data-quality indicators, not confirmed errors."
+        )
+        return "\n\n".join(lines)
+
     return f"{base} I could not produce a verified result for that question."
 
 
@@ -471,7 +854,10 @@ def question_to_plan(question: str, frame: pd.DataFrame) -> Dict[str, Any]:
             raw["operation"] = "count"
     else:
         agg = None
-        if re.search(r"\b(total|sum|calculate)\b", q):
+        if re.search(
+            r"\b(total|sum|calculate|how much|spend|spent|receive|received|paid|"
+            r"payment|payments|expenditure|expense|expenses)\b", q
+        ):
             agg = "sum"
         elif re.search(r"\b(average|mean|avg)\b", q):
             agg = "mean"
@@ -480,22 +866,52 @@ def question_to_plan(question: str, frame: pd.DataFrame) -> Dict[str, Any]:
         elif re.search(r"\b(maximum|highest|max|largest)\b", q):
             agg = "max"
 
+        date_words = re.search(
+            r"\b(date|month|year|time|period|trend|quarter|week|daily|monthly|yearly|quarterly)\b", q
+        )
+        date_candidates = [
+            c for c in columns
+            if any(hint in c.lower() for hint in ("date", "time", "month", "year", "period", "posted"))
+        ]
+        date_col = next(
+            (c for c in date_candidates if re.search(rf"\b{re.escape(c.lower())}\b", q)), None
+        ) or (find_date_column(frame) if date_words else None)
+        granularity = (
+            "year" if re.search(r"\byearly|annual|by year\b", q)
+            else "quarter" if re.search(r"\bquarterly|by quarter\b", q)
+            else "month"
+        )
+        if re.search(r"\b(this|current|last|previous|prior)\s+(month|quarter|year)\b", q) and date_col:
+            raw["operation"] = "period_compare"
+            raw["date_column"] = date_col
+            raw["granularity"] = granularity
+            raw["value_column"] = mentioned(numeric) or (numeric[0] if numeric else None)
+        elif re.search(r"\b(monthly|month by month|quarterly|yearly|annual|weekly|daily|over time|trend|by month|by year)\b", q) and date_col:
+            raw["operation"] = "trend"
+            raw["date_column"] = date_col
+            raw["granularity"] = granularity
+            raw["value_column"] = mentioned(numeric) or (numeric[0] if numeric else None)
+        elif re.search(r"\b(account for most|concentration|share of|largest share|top share)\b", q) and categorical:
+            raw["operation"] = "concentration"
+            raw["group_column"] = mentioned(categorical) or categorical[0]
+            raw["value_column"] = mentioned(numeric) or (numeric[0] if numeric else None)
+
         group_col = mentioned(categorical)
         compare = any(word in q for word in ("which", "compare", "by ", "per ", "group", "breakdown"))
-        if compare and group_col and categorical:
+        if raw["operation"] == "unknown" and compare and group_col and categorical:
             raw["operation"] = "group_by"
             raw["group_column"] = group_col
             raw["value_column"] = mentioned(numeric) or (numeric[0] if numeric else None)
-        elif any(word in q for word in ("sort", "order", "top ", "rank")):
+        elif any(word in q for word in ("sort", "order", "top ", "rank")) and raw["operation"] == "unknown":
             raw["operation"] = "sort"
             raw["sort_column"] = mentioned(numeric) or (numeric[0] if numeric else None)
             raw["ascending"] = any(word in q for word in ("lowest", "ascending", "smallest"))
-        elif agg:
+        elif agg and raw["operation"] == "unknown":
             raw["operation"] = agg
             raw["value_column"] = mentioned(numeric) or (numeric[0] if numeric else None)
-        elif mentioned(columns):
+        elif mentioned(columns) and raw["operation"] == "unknown":
             raw["operation"] = "filter"
-        elif "column" in q:
+        elif "column" in q and raw["operation"] == "unknown":
             raw["operation"] = "columns"
 
     # Parse explicit filters such as "amount > 100" or "category = 'Food'".

@@ -18,12 +18,24 @@ from llm import LLMError, call_llm
 
 logger = logging.getLogger(__name__)
 
+
+class PlanUnavailableError(Exception):
+    """The model could not produce a usable analysis plan after a retry."""
+
 PLAN_SYSTEM_PROMPT = """You are the query planner for an enterprise data analysis product.
 Convert the user's question into a STRICT JSON analysis plan. Do not compute any numbers.
 Do not include commentary, markdown or prose. Output only a JSON object.
 
 Supported operations: count, sum, mean, min, max, group_by, filter, sort,
-duplicates, missing, describe, distinct, columns.
+duplicates, missing, describe, distinct, columns, period, trend,
+period_compare, compare, concentration, insights.
+
+Business operations:
+- period/trend: group numeric values by a DATE column ("granularity": day|week|month|quarter|year).
+- period_compare: compare the current month/quarter/year with the previous one.
+- compare: compare specific group values listed in "group_values".
+- concentration: show the largest groups and their share of the total.
+- insights: review concentration, trend, outliers and data quality together.
 
 Schema:
 {
@@ -34,6 +46,9 @@ Schema:
   "ascending": true/false,
   "limit": integer between 1 and 100,
   "filters": [{"column": "exact column name", "operator": "eq|ne|gt|gte|lt|lte|contains", "value": "value"}],
+  "date_column": "exact column name or null",
+  "granularity": "day|week|month|quarter|year",
+  "group_values": ["exact values from the column"],
   "reason": "one short sentence"
 }
 
@@ -46,6 +61,9 @@ Rules:
 - "show rows where ..." -> filter with filters; "sort/top N" -> sort with sort_column and limit.
 - If the question asks for information not present in the schema, set operation to "unknown".
 - Filters must reference real columns. Use null for unknown fields.
+- For follow-up questions, honour the provided conversation context: reuse its filters
+  and resolve references to the values it supplies. Never guess a value that is absent.
+- You are a planner only. Do not calculate or state any numeric result.
 """
 
 
@@ -62,17 +80,16 @@ def _parse_json(raw: str) -> Dict[str, Any] | None:
 
 
 def _dataset_context(dataset: Dict[str, Any]) -> str:
-    columns = dataset.get("columns_json") or []
+    # Only the schema is needed to build a plan. Do not resend the full profile
+    # or sample values: columns, types and the verified result are enough.
+    columns = (dataset.get("columns_json") or [])[:30]
     lines = [
         f"Dataset: {dataset.get('name')}",
-        f"Rows: {dataset.get('row_count')}, Columns: {dataset.get('column_count')}",
-        "Column schema (name | inferred type | sample values):",
+        f"Columns: {dataset.get('column_count')}",
+        "Schema (name | type):",
     ]
     for column in columns:
-        samples = ", ".join(str(item) for item in (column.get("samples") or [])[:4])
-        lines.append(
-            f"- {column.get('name')} | {column.get('dtype')} | {samples or '(none)'}"
-        )
+        lines.append(f"- {column.get('name')} | {column.get('dtype')}")
     return "\n".join(lines)
 
 
@@ -80,10 +97,12 @@ def build_plan(
     question: str,
     dataset: Dict[str, Any],
     frame: pd.DataFrame,
+    context_note: str = "",
 ) -> Tuple[Dict[str, Any], str]:
     """Return (validated plan, source). Falls back safely when Gemini fails."""
     prompt = (
         f"{_dataset_context(dataset)}\n\n"
+        f"Conversation context: {context_note or '(none)'}\n\n"
         f"User question: {question}\n\n"
         "Return only the JSON analysis plan."
     )
@@ -95,8 +114,19 @@ def build_plan(
 
     parsed = _parse_json(raw)
     if parsed is None:
-        logger.warning("Planner returned invalid JSON; using deterministic planner.")
-        return _fallback(question, frame), "fallback"
+        # One bounded retry for malformed or missing JSON.
+        try:
+            raw = call_llm(
+                PLAN_SYSTEM_PROMPT,
+                prompt + "\nYour previous reply was not valid JSON. Return only the JSON plan.",
+                operation="analysis_plan_retry",
+            )
+            parsed = _parse_json(raw)
+        except LLMError as exc:
+            logger.warning("Planner retry unavailable (%s); using deterministic planner.", exc.category)
+            return _fallback(question, frame), "fallback"
+    if parsed is None:
+        raise PlanUnavailableError("The analysis plan could not be produced.")
 
     # A structurally valid plan that references a non-existent column is a
     # real answer ("that field is not in this dataset"), not a transient error.

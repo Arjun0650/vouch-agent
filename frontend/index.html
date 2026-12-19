@@ -3,18 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Vouch AI Agent — enterprise dataset analysis workspace" />
-  <title>Vouch AI Agent — Enterprise Dashboard</title>
+  <meta name="description" content="Vouch AI — your intelligent business and accounting copilot" />
+  <title>Vouch AI — Intelligent Business Copilot</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <aside id="sidebar" class="sidebar"></aside>
-    <div class="main-wrap">
-      <header id="topbar" class="topbar"></header>
-      <main id="view" class="view" tabindex="-1"></main>
+  <div class="app" id="app">
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation"></aside>
+    <div class="main-col">
+      <header class="topbar" id="topbar"></header>
+      <main class="content" id="view" tabindex="-1"></main>
     </div>
+    <aside class="memory-panel" id="memory-panel" aria-label="Agent memory"></aside>
   </div>
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
   <div id="modal-root"></div>
   <script type="module" src="/static/js/app.js"></script>

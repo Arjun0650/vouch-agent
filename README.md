@@ -44,6 +44,32 @@ Question → FastAPI → Gemini (structured plan, real columns only)
 
 If Gemini is unavailable (timeout/auth/rate limit), analysis falls back to a deterministic local planner and reply, so the dashboard still answers grounded questions.
 
+## Business & Accounting Copilot
+
+Vouch AI behaves like a business analyst, not a generic chatbot:
+
+- **Conversational context** — follow-ups such as "how much did the second vendor receive?", "show this vendor's transactions" and "compare them with the first vendor" resolve against the previous answer stored in the conversation. Genuinely ambiguous references produce a clarification request, never a guess.
+- **Analytical depth** — controlled Pandas operations cover totals, averages, counts, groupings, ranking, filtering, sorting, period trends, month/quarter/year comparisons, vendor/category concentration, outlier detection and combined data-quality insights.
+- **Professional explanations** — structured markdown with **Direct Answer**, **Key Findings**, **Business Explanation**, **Observation** and **Suggested Follow-up** where appropriate. Simple questions still get simple one-line answers.
+- **Decision support** — concentration, trends and outlier thresholds are computed in Python and labelled as observations, never as confirmed causes or professional conclusions. No payment, approval or record change is ever initiated.
+- **Financial trust** — currency is inferred from the data (INR by default); mixed currencies are flagged without conversion; missing values are excluded and disclosed, never treated as zero; unparseable dates are excluded and disclosed.
+
+Follow-up suggestions are generated from the actual columns and values in each verified result. The assistant UI renders safe markdown (headings, lists, bold, tables) and shows the context used for follow-ups.
+
+## Optional Hindsight memory
+
+`hindsight_memory.py` adds an optional long-term memory layer using the official `hindsight-client` API (`Hindsight(base_url, api_key, timeout)`, `retain(bank_id, content, context, metadata)` and `recall(bank_id, query, budget, max_tokens)`; results are read from `response.results[].text`). One bank per business is selected with `HINDSIGHT_BANK_ID`.
+
+- Set `HINDSIGHT_API_KEY` in `.env` to enable it. Leave it empty to disable; the app then behaves exactly as before.
+- `HINDSIGHT_BASE_URL` defaults to `https://api.hindsight.ai` (set `http://localhost:8888` for a self-hosted server).
+- Recall runs before Gemini and is injected as **"Relevant memory from past sessions"** into both the planning and explanation prompts. Recalled items are returned as `memories_used` and displayed under each assistant answer.
+- After each chat turn and each upload, short row-free facts are retained (dataset columns, verified findings, user corrections/preferences). No raw CSV rows are ever stored in memory.
+- Every failure (missing SDK, no key, network/auth error) is fail-soft: logged as a warning, never breaking chat or upload.
+
+All numbers still come only from Pandas results; recalled text is context, not evidence.
+
+The analytical engine consumes a `DatasetView` from `backend/data/source.py`; today it is backed by uploaded CSVs, but future Vouch database sources can be added without rewriting analysis or conversation code.
+
 ## Question routing & performance
 
 Questions are routed before any LLM call:
@@ -93,11 +119,12 @@ Errors return JSON `{"detail": "..."}` with meaningful status codes (400/404/422
 ## Testing (offline, no API quota used)
 
 ```powershell
-python -m unittest -v test_performance test_dashboard test_offline
-python -m compileall -q agent.py db.py llm.py main.py memory.py test_agent.py test_offline.py test_dashboard.py test_performance.py backend frontend/js
+python -m unittest test_dashboard test_offline
+python -m unittest -v test_copilot test_performance test_hindsight
+python -m compileall -q backend main.py agent.py db.py llm.py memory.py test_agent.py test_offline.py test_dashboard.py test_performance.py test_copilot.py frontend/js
 ```
 
-Expected: **63 tests, OK**. Uploaded CSVs and databases in tests are temporary; production `vouch_agent.db` is never modified. LLM responses are mocked or forced to time out.
+Expected: **48 tests OK** for the requested command, **27 tests OK** for the copilot/performance suite (75 total). Uploaded CSVs and databases in tests are temporary; production `vouch_agent.db` is never modified. LLM responses are mocked or forced to time out.
 
 For the original invoice-agent smoke test, start the server and run `python test_agent.py` (this makes live Gemini calls).
 
@@ -107,8 +134,10 @@ For the original invoice-agent smoke test, start the server and run `python test
 backend/
   database/    additive SQLite schema, dataset + conversation/message CRUD
   routes/      dataset and history APIRouters
+  data/        DatasetView source abstraction (CSV today, Vouch sources later)
   services/    CSV profiling, routing, fast paths, caches, perf timing,
-               controlled analysis, planner, guarded replies
+               controlled analysis, conversation context, financial formatting,
+               professional explanations, planner, guarded replies
   storage/     safe CSV file storage (uploads/ is git-ignored)
 frontend/      static SPA served by FastAPI at /
 llm.py         shared robust Gemini client (unchanged in this phase)

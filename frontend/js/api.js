@@ -41,6 +41,7 @@ export const api = {
   history: () => request('/history'),
   conversation: (id) => request(`/history/${id}`),
   deleteConversation: (id) => request(`/history/${id}`, { method: 'DELETE' }),
+  memories: () => request('/memories'),
   chat: (message, datasetId, conversationId) =>
     request('/agent/chat', jsonPost({
       message,

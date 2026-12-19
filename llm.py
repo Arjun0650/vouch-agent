@@ -99,6 +99,10 @@ RETRYABLE_ERRORS = (
 # --------------------------------------------------------------------------- #
 # Configuration helpers
 # --------------------------------------------------------------------------- #
+def _setting(name: str, default: str = "") -> str:
+    return str(os.getenv(name, default) or "").strip()
+
+
 def _env_float(name: str, default: float, *, inclusive: bool = False) -> float:
     """Read a float setting. Timeouts must be > 0; temperature may be 0."""
     raw = os.getenv(name)
@@ -297,6 +301,27 @@ def _extract_text(response: httpx.Response) -> str:
     return content.strip()
 
 
+# Keep model calls small. Caps are per operation and can be tightened further
+# with LLM_MAX_TOKENS_<OPERATION> in the environment.
+_TOKEN_CAPS = {
+    "intent_classification": 80,
+    "analysis_plan": 400,
+    "analysis_plan_retry": 400,
+    "analysis_reply": 300,
+    "chitchat": 60,
+}
+
+
+def _max_tokens(operation: str) -> Optional[int]:
+    default = _TOKEN_CAPS.get(operation)
+    if default is None:
+        return None
+    raw = os.getenv(f"LLM_MAX_TOKENS_{operation.upper()}")
+    if raw and str(raw).strip().isdigit():
+        return max(32, int(raw))
+    return default
+
+
 # --------------------------------------------------------------------------- #
 # Public API
 # --------------------------------------------------------------------------- #
@@ -324,6 +349,9 @@ def call_llm(
         ],
         "temperature": config["temperature"],
     }
+    cap = _max_tokens(operation)
+    if cap is not None:
+        payload["max_tokens"] = cap
 
     max_attempts = config["max_retries"] + 1
     logger.info(
@@ -381,3 +409,66 @@ def call_llm(
 
     # Defensive: the loop always returns or raises.
     raise last_error or LLMError("LLM call finished without a result.")
+
+
+def call_fast_llm(
+    system_prompt: str,
+    user_prompt: str,
+    operation: str = "chitchat",
+) -> str:
+    """Small, tightly bounded LLM call for conversational replies.
+
+    Uses a separate lightweight model and a short timeout. No retries: a
+    greeting must never hang. The caller falls back to a fixed reply on error.
+    """
+    config = _load_config()
+    model = _setting("LLM_FAST_MODEL", "gemini-2.0-flash-lite") or "gemini-2.0-flash-lite"
+    timeout = 1.5
+    raw_timeout = _setting("LLM_CHITCHAT_TIMEOUT", "1.5")
+    try:
+        timeout = max(0.2, min(float(raw_timeout), 3.0))
+    except (TypeError, ValueError):
+        pass
+
+    headers = {
+        "Authorization": f"Bearer {config['api_key']}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": config["temperature"],
+        "max_tokens": _max_tokens(operation) or 60,
+    }
+    started = time.perf_counter()
+    logger.info(
+        "LLM fast request start: operation=%s model=%s timeout=%.2fs",
+        operation,
+        model,
+        timeout,
+    )
+    try:
+        with httpx.Client(
+            timeout=httpx.Timeout(connect=0.5, read=timeout, write=1.0, pool=0.5),
+            trust_env=config["trust_env"],
+        ) as client:
+            response = _post_or_raise(client, config["endpoint"], headers, payload)
+            text = _extract_text(response).strip()
+        logger.info(
+            "LLM fast succeeded: operation=%s duration=%.2fs chars=%d",
+            operation,
+            time.perf_counter() - started,
+            len(text),
+        )
+        return text
+    except LLMError as exc:
+        logger.warning(
+            "LLM fast failed: operation=%s category=%s duration=%.2fs",
+            operation,
+            exc.category,
+            time.perf_counter() - started,
+        )
+        raise

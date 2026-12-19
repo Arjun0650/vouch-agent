@@ -10,7 +10,84 @@ export function escapeHtml(value) {
 export function formatNumber(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return '0';
-  return number.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  return number.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+}
+
+/* Safe, small markdown renderer. Text is escaped before formatting, so no
+   user or model content can inject HTML. Supports headings, bold, inline code,
+   fenced code, bullet/numbered lists and pipe tables. */
+export function renderMarkdown(text) {
+  if (text === null || text === undefined) return '';
+  let raw = String(text).replace(/\r\n/g, '\n');
+  const blocks = [];
+  raw = raw.replace(/```([\s\S]*?)```/g, (_, code) => {
+    blocks.push(`<pre class="md-code">${escapeHtml(code.trim())}</pre>`);
+    return `\u0000CODE${blocks.length - 1}\u0000`;
+  });
+
+  const inline = (value) => escapeHtml(value)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`(.+?)`/g, '<code>$1</code>');
+
+  const lines = raw.split('\n');
+  const out = [];
+  let paragraph = [];
+  const flush = () => {
+    if (paragraph.length) { out.push(`<p>${inline(paragraph.join(' '))}</p>`); paragraph = []; }
+  };
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { flush(); i += 1; continue; }
+
+    if (line.trim().startsWith('|') && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      flush();
+      const cells = (value) => value.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim());
+      const head = cells(line);
+      i += 2;
+      const body = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        body.push(cells(lines[i])); i += 1;
+      }
+      out.push(`<table class="md-table"><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body.map((row) => `<tr>${row.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+      continue;
+    }
+
+    const heading = line.match(/^(#{2,4})\s+(.*)$/);
+    if (heading) {
+      flush();
+      const level = Math.min(6, heading[1].length + 1);
+      out.push(`<h${level}>${inline(heading[2])}</h${level}>`); i += 1; continue;
+    }
+
+    if (/^\s*[-*]\s+/.test(line)) {
+      flush();
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(`<li>${inline(lines[i].replace(/^\s*[-*]\s+/, ''))}</li>`); i += 1;
+      }
+      out.push(`<ul>${items.join('')}</ul>`); continue;
+    }
+
+    if (/^\s*\d+\.\s+/.test(line)) {
+      flush();
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(`<li>${inline(lines[i].replace(/^\s*\d+\.\s+/, ''))}</li>`); i += 1;
+      }
+      out.push(`<ol>${items.join('')}</ol>`); continue;
+    }
+
+    if (line.includes('\u0000CODE')) {
+      flush();
+      out.push(line.replace(/\u0000CODE(\d+)\u0000/g, (_, n) => blocks[Number(n)] || ''));
+      i += 1; continue;
+    }
+
+    paragraph.push(line.trim()); i += 1;
+  }
+  flush();
+  return out.join('');
 }
 
 export function formatBytes(bytes) {

@@ -22,12 +22,13 @@ from pydantic import BaseModel
 
 import agent
 import db
+import hindsight_memory
 import memory
 from backend.database.schema import init_dashboard_schema
 from backend.errors import DatasetNotFoundError
 from backend.routes import datasets as datasets_routes
 from backend.routes import history as history_routes
-from backend.services.assistant import answer_dataset_question
+from backend.services.assistant import answer_dataset_question_async
 from backend.services.cache import cache
 from backend.storage import files as storage
 from llm import (
@@ -73,6 +74,7 @@ class ChatRequest(BaseModel):
     message: str
     dataset_id: Optional[int] = None
     conversation_id: Optional[int] = None
+    use_memory: bool = True
 
 
 # --------------------------------------------------------------------------- #
@@ -132,7 +134,14 @@ def health() -> dict:
         "status": "ok",
         "service": "vouch-ai-dashboard",
         "dataset_count": len(cache.dataset_list()),
+        "memory_configured": bool(os.getenv("HINDSIGHT_API_KEY", "").strip()),
     }
+
+
+@app.get("/memories")
+def list_memories() -> list:
+    """Read-only list of stored memories. Returns [] when unavailable."""
+    return hindsight_memory.list_memories()
 
 
 @app.get("/settings")
@@ -233,14 +242,14 @@ def reset_vendor_memory(vendor_name: str):
 
 
 @app.post("/agent/chat")
-def agent_chat(payload: ChatRequest):
+async def agent_chat(payload: ChatRequest):
     if not payload.message.strip():
         raise HTTPException(status_code=400, detail="Message must not be empty.")
     if payload.dataset_id is None:
         # Original invoice / correction / other behaviour, unchanged.
         return agent.handle_chat(payload.message)
-    return answer_dataset_question(
-        payload.message, payload.dataset_id, payload.conversation_id
+    return await answer_dataset_question_async(
+        payload.message, payload.dataset_id, payload.conversation_id, payload.use_memory
     )
 
 

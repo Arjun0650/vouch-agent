@@ -41,7 +41,10 @@ export function render(ctx) {
         <h1>Welcome to your workspace</h1>
         <p>Upload a dataset, inspect its structure, and ask grounded questions with the AI assistant.</p>
       </div>
-      <button class="btn btn-primary" id="overview-upload">${icon('upload', 16)} Upload dataset</button>
+      <div class="row">
+        <button class="btn" id="overview-about">${icon('info', 16)} About Agent</button>
+        <button class="btn btn-primary" id="overview-upload">${icon('upload', 16)} Upload dataset</button>
+      </div>
     </div>
 
     <div class="grid grid-4">
@@ -82,6 +85,7 @@ export function render(ctx) {
 
 export async function mount(ctx) {
   document.getElementById('overview-upload')?.addEventListener('click', () => openUploadModal(ctx));
+  document.getElementById('overview-about')?.addEventListener('click', () => ctx.navigate('about'));
   document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => {
     ctx.state.selectedDatasetId = Number(button.dataset.view);
     ctx.navigate('datasets');

@@ -9,6 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
+import hindsight_memory
 from backend.database import datasets as datasets_db
 from backend.services import datasets as datasets_service
 from backend.services.cache import cache
@@ -49,6 +50,18 @@ async def upload_dataset(
         dataset_id = datasets_db.insert_dataset(record)
         cache.invalidate(dataset_id)
         cache.invalidate_list()
+
+        # Retain a short, row-free summary of the uploaded dataset. Soft-failing.
+        column_names = [str(column.get("name", "")) for column in (record.get("columns_json") or [])]
+        hindsight_memory.retain(
+            (
+                f"Dataset '{display_name}' was uploaded with {record['row_count']} records and "
+                f"{record['column_count']} columns: " + ", ".join(column_names[:20])
+                + f". Missing values: {record['total_missing']}; duplicate rows: {record['duplicate_rows']}."
+            ),
+            context="dataset-upload",
+            metadata={"source": "upload", "dataset_id": str(dataset_id)},
+        )
     except ValueError as exc:
         storage.delete_file(stored_path)
         raise HTTPException(status_code=400, detail=str(exc)) from exc

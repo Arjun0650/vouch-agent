@@ -156,6 +156,7 @@ def answer(
         column = route.detail
         if column not in frame.columns:
             return None
+        excluded_missing = int(frame[column].isna().sum())
         series = frame[column].dropna()
         count = int(len(series))
         if series.empty:
@@ -187,12 +188,17 @@ def answer(
             value, label = float(series.max()), "maximum"
         else:
             value, label = float(series.sum()), "total"
+        note = (
+            f" {excluded_missing:,} records with missing '{column}' values were "
+            "excluded, not treated as zero." if excluded_missing else ""
+        )
         return FastAnswer(
-            f"The {label} of {column} is {value:,.2f} across {count:,} records.",
+            f"The {label} of {column} is {value:,.2f} across {count:,} records.{note}",
             {"operation": function, "value_column": column},
             {
                 "operation": function, "function": function, "column": column,
                 "value": value, "record_count": count, "dataset_rows": int(len(frame)),
+                "excluded_missing": excluded_missing,
             },
         )
 

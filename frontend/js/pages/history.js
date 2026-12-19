@@ -63,9 +63,17 @@ export async function mount(ctx) {
       document.querySelector('[data-modal-dismiss]')?.addEventListener('click', () => document.getElementById('modal-root').innerHTML = '');
       document.querySelector('[data-open-chat]')?.addEventListener('click', () => {
         document.getElementById('modal-root').innerHTML = '';
-        ctx.state.activeConversationId = id;
-        ctx.state.messages = messages;
-        if (conversation.dataset_id) ctx.state.selectedDatasetId = conversation.dataset_id;
+        ctx.state.openConversationRequest = {
+          id,
+          datasetId: conversation.dataset_id,
+          messages: (messages || []).map((message) => ({
+            ...message,
+            follow_ups: (message.supporting && message.supporting.follow_ups) || [],
+            memories_used: (message.supporting && message.supporting.memories_used) || [],
+            memory_events: (message.supporting && message.supporting.memory_events) || [],
+            context_used: (message.supporting && message.supporting.context_used) || [],
+          })),
+        };
         ctx.navigate('assistant');
       });
     } catch (error) { toast(error.message, 'error'); }
