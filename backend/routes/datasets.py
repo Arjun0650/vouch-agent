@@ -7,9 +7,10 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 import hindsight_memory
+from backend.auth import AuthContext, require_permission
 from backend.database import datasets as datasets_db
 from backend.services import datasets as datasets_service
 from backend.services.cache import cache
@@ -20,14 +21,18 @@ router = APIRouter(prefix="/datasets", tags=["datasets"])
 
 
 @router.get("")
-def list_datasets():
-    return cache.dataset_list()
+def list_datasets(ctx: AuthContext = Depends(require_permission("datasets:read"))):
+    return [
+        d for d in cache.dataset_list()
+        if d.get("business_id", "vouch-ai-business") == ctx.business_id
+    ]
 
 
 @router.post("/upload", status_code=201)
 async def upload_dataset(
     file: UploadFile = File(...),
     name: Optional[str] = Form(None),
+    ctx: AuthContext = Depends(require_permission("datasets:write")),
 ):
     content = await file.read()
     filename = file.filename or "dataset.csv"

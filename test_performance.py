@@ -193,7 +193,8 @@ class TestRoutingCachingAndIsolation(PerformanceTestCase):
         with mock.patch("backend.services.planner.call_llm", side_effect=fake_llm), \
                 mock.patch("backend.services.response.call_llm", side_effect=fake_llm):
             data = self.ask(dataset_id, "Summarize unusual patterns in this dataset.").json()
-        self.assertEqual(llm_calls, ["analysis_plan", "analysis_reply"])
+        # Tabular group_by results use the deterministic template without a second LLM call.
+        self.assertEqual(llm_calls, ["analysis_plan"])
         self.assertTrue(data["supported"])
         self.assertEqual(data["supporting"]["results"]["operation"], "group_by")
 

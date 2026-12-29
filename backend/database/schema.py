@@ -51,7 +51,15 @@ CREATE INDEX IF NOT EXISTS idx_datasets_created ON datasets(created_at DESC);
 """
 
 
+def _ensure_column(conn, table: str, column: str, definition: str) -> None:
+    cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
 def init_dashboard_schema() -> None:
     """Create dashboard tables if needed. Safe to call on every startup."""
     with db.get_connection() as conn:
         conn.executescript(SCHEMA_SQL)
+        _ensure_column(conn, "datasets", "business_id", "TEXT NOT NULL DEFAULT 'vouch-ai-business'")
+        _ensure_column(conn, "conversations", "business_id", "TEXT NOT NULL DEFAULT 'vouch-ai-business'")

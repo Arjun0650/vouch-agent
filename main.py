@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -24,8 +24,10 @@ import agent
 import db
 import hindsight_memory
 import memory
+from backend.auth import AuthContext, get_auth_context, require_permission
 from backend.database.schema import init_dashboard_schema
 from backend.errors import DatasetNotFoundError
+from backend.routes import copilot as copilot_routes
 from backend.routes import datasets as datasets_routes
 from backend.routes import history as history_routes
 from backend.services.assistant import answer_dataset_question_async
@@ -75,6 +77,7 @@ class ChatRequest(BaseModel):
     dataset_id: Optional[int] = None
     conversation_id: Optional[int] = None
     use_memory: bool = True
+    consent_granted: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -193,6 +196,7 @@ def dashboard_stats() -> dict:
 # --------------------------------------------------------------------------- #
 app.include_router(datasets_routes.router)
 app.include_router(history_routes.router)
+app.include_router(copilot_routes.router)
 
 
 # --------------------------------------------------------------------------- #
@@ -242,7 +246,10 @@ def reset_vendor_memory(vendor_name: str):
 
 
 @app.post("/agent/chat")
-async def agent_chat(payload: ChatRequest):
+async def agent_chat(
+    payload: ChatRequest,
+    ctx: AuthContext = Depends(require_permission("ai:chat")),
+):
     if not payload.message.strip():
         raise HTTPException(status_code=400, detail="Message must not be empty.")
     if payload.dataset_id is None:

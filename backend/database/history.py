@@ -7,24 +7,35 @@ import db
 
 
 def create_conversation(
-    dataset_id: Optional[int], dataset_name: Optional[str], title: str
+    dataset_id: Optional[int],
+    dataset_name: Optional[str],
+    title: str,
+    business_id: str = "vouch-ai-business",
 ) -> int:
     with db.get_connection() as conn:
         cur = conn.execute(
             """
-            INSERT INTO conversations (dataset_id, dataset_name, title)
-            VALUES (?, ?, ?)
+            INSERT INTO conversations (dataset_id, dataset_name, title, business_id)
+            VALUES (?, ?, ?, ?)
             """,
-            (dataset_id, dataset_name, title[:200]),
+            (dataset_id, dataset_name, title[:200], business_id),
         )
         return int(cur.lastrowid)
 
 
-def get_conversation(conversation_id: int) -> Optional[Dict[str, Any]]:
+def get_conversation(
+    conversation_id: int, business_id: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
     with db.get_connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM conversations WHERE id = ?", (conversation_id,)
-        ).fetchone()
+        if business_id is not None:
+            row = conn.execute(
+                "SELECT * FROM conversations WHERE id = ? AND business_id = ?",
+                (conversation_id, business_id),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT * FROM conversations WHERE id = ?", (conversation_id,)
+            ).fetchone()
     return dict(row) if row else None
 
 

@@ -28,8 +28,8 @@ def insert_dataset(record: Dict[str, Any]) -> int:
                 name, original_filename, storage_path, file_size,
                 row_count, column_count, columns_json, dtypes_json,
                 missing_json, total_missing, duplicate_rows, completeness,
-                status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                status, business_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
             """,
             (
                 record["name"],
@@ -45,32 +45,51 @@ def insert_dataset(record: Dict[str, Any]) -> int:
                 record.get("duplicate_rows", 0),
                 record.get("completeness", 100.0),
                 record.get("status", "ready"),
+                record.get("business_id", "vouch-ai-business"),
             ),
         )
         return int(cur.lastrowid)
 
 
-def get_dataset(dataset_id: int) -> Optional[Dict[str, Any]]:
+def get_dataset(dataset_id: int, business_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     with db.get_connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM datasets WHERE id = ?", (dataset_id,)
-        ).fetchone()
+        if business_id is not None:
+            row = conn.execute(
+                "SELECT * FROM datasets WHERE id = ? AND business_id = ?",
+                (dataset_id, business_id),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT * FROM datasets WHERE id = ?", (dataset_id,)
+            ).fetchone()
     return _row_to_dict(row)
 
 
-def list_datasets() -> List[Dict[str, Any]]:
+def list_datasets(business_id: Optional[str] = None) -> List[Dict[str, Any]]:
     with db.get_connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM datasets ORDER BY id DESC"
-        ).fetchall()
+        if business_id is not None:
+            rows = conn.execute(
+                "SELECT * FROM datasets WHERE business_id = ? ORDER BY id DESC",
+                (business_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM datasets ORDER BY id DESC"
+            ).fetchall()
     return [item for row in rows if (item := _row_to_dict(row)) is not None]
 
 
-def delete_dataset(dataset_id: int) -> Optional[Dict[str, Any]]:
+def delete_dataset(dataset_id: int, business_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Delete metadata and return the removed record (for file cleanup)."""
-    existing = get_dataset(dataset_id)
+    existing = get_dataset(dataset_id, business_id=business_id)
     if existing is None:
         return None
     with db.get_connection() as conn:
-        conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
+        if business_id is not None:
+            conn.execute(
+                "DELETE FROM datasets WHERE id = ? AND business_id = ?",
+                (dataset_id, business_id),
+            )
+        else:
+            conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
     return existing
