@@ -1,20 +1,20 @@
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import pandas as pd
 from fastapi import HTTPException
 
+import db
 from backend.data.vouch_adapter import VouchAPISource, VouchIntegrationError
+from backend.database.schema import init_dashboard_schema
 from backend.services.actions import propose_draft_action
 from backend.services.business_profile import get_profile, update_profile
 from backend.services.intelligence import (
     customer_concentration,
-    customer_payment_reliability,
-    draft_customer_communication,
-    estimate_project_costs,
     profit_and_loss_summary,
-    project_feasibility,
     quotation_variance,
 )
 from backend.services.model_router import select_model
@@ -24,6 +24,17 @@ from backend.services.usage import UsageTracker
 
 
 class CopilotSuiteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._old_db = db.DB_PATH
+        self._tmp = tempfile.TemporaryDirectory()
+        db.DB_PATH = Path(self._tmp.name) / "suite_test.db"
+        db.init_db()
+        init_dashboard_schema()
+
+    def tearDown(self) -> None:
+        db.DB_PATH = self._old_db
+        self._tmp.cleanup()
+
     def test_usage_quota_enforced(self) -> None:
         tracker = UsageTracker()
         with mock.patch.dict(os.environ, {"VOUCH_DAILY_LLM_QUOTA": "2"}):

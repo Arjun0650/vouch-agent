@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 from fastapi import HTTPException
 
-from backend.services.consent import require_explicit_consent
+from backend.services.consent import require_authoritative_consent
 
 ALLOWED_DRAFT_ACTIONS = {
     "create_draft_bill",
@@ -33,7 +33,7 @@ def propose_draft_action(
             detail=f"Action '{action_type}' is not permitted. Only draft/review actions are allowed.",
         )
 
-    require_explicit_consent(consent_granted, action_type)
+    require_authoritative_consent(business_id, consent_granted, action_type)
 
     return {
         "status": "draft_proposed",

@@ -6,6 +6,7 @@ All LLM calls are mocked. Databases and uploaded files are temporary.
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -34,6 +35,8 @@ MISSING_CSV = b"vendor,amount\nAlpha,10\nBeta,\nGamma,20\n"
 
 class CopilotTestCase(unittest.TestCase):
     def setUp(self) -> None:
+        self._old_hindsight_key = os.environ.get("HINDSIGHT_API_KEY")
+        os.environ["HINDSIGHT_API_KEY"] = ""
         self._tmp = tempfile.TemporaryDirectory()
         self._old_db, self._old_storage = db.DB_PATH, storage.STORAGE_DIR
         db.DB_PATH = Path(self._tmp.name) / "copilot.db"
@@ -49,6 +52,10 @@ class CopilotTestCase(unittest.TestCase):
         cache.clear()
         db.DB_PATH = self._old_db
         storage.STORAGE_DIR = self._old_storage
+        if self._old_hindsight_key is None:
+            os.environ.pop("HINDSIGHT_API_KEY", None)
+        else:
+            os.environ["HINDSIGHT_API_KEY"] = self._old_hindsight_key
         self._tmp.cleanup()
 
     def upload(self, content: bytes = LEDGER_CSV, name: str = "Ledger"):
@@ -181,8 +188,12 @@ class TestAnalyticalIntelligence(CopilotTestCase):
         with mock.patch("backend.services.planner.call_llm", side_effect=fake_llm), \
                 mock.patch("backend.services.response.call_llm", side_effect=fake_llm):
             response = self.ask(dataset_id, "Summarize unusual patterns in this dataset.").json()
-        self.assertEqual(calls, ["analysis_plan", "analysis_reply"])
+        # Tabular/concentration insights use the verified deterministic template
+        # without a second LLM call, preserving exact Pandas numbers.
+        self.assertEqual(calls, ["analysis_plan"])
         self.assertEqual(response["supporting"]["results"]["operation"], "insights")
+        self.assertIn("Direct Answer", response["reply"])
+        self.assertIn("Key Findings", response["reply"])
         self.assertTrue(response["supported"])
 
     def test_missing_values_not_treated_as_zero(self) -> None:

@@ -1,11 +1,14 @@
 import os
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+import db
 from backend.auth import encode_jwt
 from backend.database import datasets as datasets_db
 from backend.database import history as history_db
@@ -18,8 +21,16 @@ class AuthAndTenantTests(unittest.TestCase):
     SECRET = "test-vouch-jwt-secret"
 
     def setUp(self) -> None:
+        self._old_db = db.DB_PATH
+        self._tmp = tempfile.TemporaryDirectory()
+        db.DB_PATH = Path(self._tmp.name) / "auth_test.db"
+        db.init_db()
         init_dashboard_schema()
         self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        db.DB_PATH = self._old_db
+        self._tmp.cleanup()
 
     def _token(self, business_id="biz-a", user_id="user-1", permissions=None, exp_offset=3600):
         payload = {

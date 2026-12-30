@@ -99,16 +99,29 @@ def _client():
 
 
 def _run_isolated(func: Callable[[], Any]) -> Any:
-    """Run a Hindsight call in its own thread.
+    """Run a Hindsight call in its own thread and close any loop it leaves open.
 
     The Hindsight client drives an asyncio loop internally. Calling it from a
     thread that already runs an event loop (for example inside a FastAPI async
     endpoint) raises "This event loop is already running". A fresh worker thread
     has no running loop, so the call is safe from any context.
     """
+    import asyncio
+
+    def _wrapped() -> Any:
+        try:
+            return func()
+        finally:
+            try:
+                loop = asyncio.get_event_loop()
+                if not loop.is_running() and not loop.is_closed():
+                    loop.close()
+            except Exception:
+                pass
+
     timeout = float(_setting("HINDSIGHT_TIMEOUT", DEFAULT_TIMEOUT) or DEFAULT_TIMEOUT) + 5
     with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(func).result(timeout=timeout)
+        return pool.submit(_wrapped).result(timeout=timeout)
 
 
 def retain(

@@ -7,6 +7,7 @@ reach it, COMPLEX questions still do, and caches are reused and invalidated.
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -35,6 +36,8 @@ SMALL_CSV = b"vendor,amount\nAlpha,10\nBeta,20\nBeta,30\n"
 
 class PerformanceTestCase(unittest.TestCase):
     def setUp(self) -> None:
+        self._old_hindsight_key = os.environ.get("HINDSIGHT_API_KEY")
+        os.environ["HINDSIGHT_API_KEY"] = ""
         self._tmp = tempfile.TemporaryDirectory()
         self._old_db, self._old_storage = db.DB_PATH, storage.STORAGE_DIR
         db.DB_PATH = Path(self._tmp.name) / "perf.db"
@@ -49,6 +52,10 @@ class PerformanceTestCase(unittest.TestCase):
         self.client.__exit__(None, None, None)
         cache.clear()
         db.DB_PATH, storage.STORAGE_DIR = self._old_db, self._old_storage
+        if self._old_hindsight_key is None:
+            os.environ.pop("HINDSIGHT_API_KEY", None)
+        else:
+            os.environ["HINDSIGHT_API_KEY"] = self._old_hindsight_key
         self._tmp.cleanup()
 
     def upload(self, content: bytes = PERF_CSV, name: str = "Perf"):

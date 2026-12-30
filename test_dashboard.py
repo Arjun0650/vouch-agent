@@ -38,6 +38,8 @@ Gadget,20
 
 class DashboardTestCase(unittest.TestCase):
     def setUp(self) -> None:
+        self._old_hindsight_key = os.environ.get("HINDSIGHT_API_KEY")
+        os.environ["HINDSIGHT_API_KEY"] = ""
         self._tmp = tempfile.TemporaryDirectory()
         self._old_db = db.DB_PATH
         self._old_storage = storage.STORAGE_DIR
@@ -52,6 +54,10 @@ class DashboardTestCase(unittest.TestCase):
         self.client.__exit__(None, None, None)
         db.DB_PATH = self._old_db
         storage.STORAGE_DIR = self._old_storage
+        if self._old_hindsight_key is None:
+            os.environ.pop("HINDSIGHT_API_KEY", None)
+        else:
+            os.environ["HINDSIGHT_API_KEY"] = self._old_hindsight_key
         self._tmp.cleanup()
 
     def upload(self, data: bytes = CSV_DATA, filename: str = "sales.csv", name: str = "Sales"):

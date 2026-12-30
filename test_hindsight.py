@@ -112,6 +112,13 @@ class TestHindsightLayer(unittest.TestCase):
 
 class TestChatIntegration(unittest.TestCase):
     def setUp(self) -> None:
+        self._old_env = {
+            k: os.environ.get(k)
+            for k in ("HINDSIGHT_API_KEY", "LLM_API_KEY", "LLM_BASE_URL")
+        }
+        os.environ["HINDSIGHT_API_KEY"] = ""
+        os.environ["LLM_API_KEY"] = ""
+        os.environ["LLM_BASE_URL"] = ""
         self._tmp = tempfile.TemporaryDirectory()
         self._old_db, self._old_storage = db.DB_PATH, storage.STORAGE_DIR
         db.DB_PATH = Path(self._tmp.name) / "h.db"
@@ -127,6 +134,11 @@ class TestChatIntegration(unittest.TestCase):
         cache.clear()
         db.DB_PATH = self._old_db
         storage.STORAGE_DIR = self._old_storage
+        for k, v in self._old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
         self._tmp.cleanup()
 
     def _upload(self):
