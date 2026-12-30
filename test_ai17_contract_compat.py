@@ -26,6 +26,7 @@ from backend.data.batch4e_contract import (
     Batch4EFinancialClient,
     ContractValidationError,
     EXTERNAL_KIND_FIELDS,
+    PERIOD_REQUIRED_KINDS,
     canonical_kind,
     parse_paise_str,
     rupees_to_paise_str,
@@ -89,9 +90,70 @@ class AI17ContractCompatibilityTests(unittest.TestCase):
         )
         self.assertEqual(result["metadata"]["currency"], "INR")
         self.assertEqual(validate_draft_request(FIXTURE["draftRequest"])["version"], "v1")
-        # The fixture omits two response fields required by the handler and strict client.
-        with self.assertRaisesRegex(ContractValidationError, "missing required contract fields"):
-            validate_draft_response(FIXTURE["draftExpected"]["body"])
+        # Corrected fixture (ff40c9d) includes actionKind and reviewFlags with verify_source.
+        draft_ok = validate_draft_response(
+            FIXTURE["draftExpected"]["body"],
+            expected_action_kind=FIXTURE["draftRequest"]["action"]["kind"],
+        )
+        self.assertEqual(draft_ok["data"]["actionKind"], "project_estimate")
+        self.assertIn("verify_source", draft_ok["data"]["reviewFlags"])
+
+        # Negative test retained: omitting required contract fields must still fail strictly.
+        for missing_key in ("actionKind", "reviewFlags"):
+            malformed = json.loads(json.dumps(FIXTURE["draftExpected"]["body"]))
+            del malformed["data"][missing_key]
+            with self.subTest(missing_key=missing_key), self.assertRaisesRegex(
+                ContractValidationError, "missing required contract fields"
+            ):
+                validate_draft_response(malformed)
+
+        # Validate all 21 resourceExamples and the explicit unavailable bank_transactions example.
+        self.assertEqual(FIXTURE["fixtureSchemaVersion"], "1.0.0")
+        self.assertEqual(len(FIXTURE["resourceExamples"]), 21)
+        for kind, row in FIXTURE["resourceExamples"].items():
+            meta = {
+                "snapshotId": "fixture-snap",
+                "businessId": "example-business",
+                "kind": canonical_kind(kind),
+                "asOf": "2026-01-01T00:00:00Z",
+                "observedAt": "2026-01-01T00:00:01Z",
+                "sourceRef": "synthetic",
+                "currency": "INR",
+                "immutable": True,
+                "coverage": "complete",
+                "sourceCount": 1,
+            }
+            if kind in PERIOD_REQUIRED_KINDS:
+                meta["period"] = {"from": "2026-01-01", "to": "2026-01-31"}
+            envelope = {
+                "version": "v2",
+                "state": "ready",
+                "requestedKind": kind,
+                "metadata": meta,
+                "rows": [row],
+                "nextCursor": None,
+                "completeResult": True,
+            }
+            with self.subTest(resource=kind):
+                res = validate_financial_read_response(
+                    envelope,
+                    expected_requested_kind=kind,
+                    expected_business_id="example-business",
+                    now_ms=FIXTURE["clock"]["nowMs"],
+                    max_age_ms=FIXTURE["clock"]["maxAgeMs"],
+                )
+                self.assertEqual(res["metadata"]["kind"], canonical_kind(kind))
+
+        unavail_ex = FIXTURE["unavailableResourceExamples"][0]
+        self.assertEqual(unavail_ex["kind"], "bank_transactions")
+        self.assertEqual(unavail_ex["status"], 503)
+        self.assertEqual(
+            validate_financial_read_response(
+                unavail_ex["body"],
+                expected_requested_kind=unavail_ex["kind"],
+            )["state"],
+            "unavailable",
+        )
 
     def test_all_22_external_resource_names_and_aliases(self):
         self.assertEqual(len(EXTERNAL_KIND_FIELDS), 22)

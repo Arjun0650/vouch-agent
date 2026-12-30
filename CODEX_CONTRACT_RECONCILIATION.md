@@ -1,8 +1,8 @@
 # Vouch AI <-> Main Vouch Contract Reconciliation (AI-17 / Batch 4E)
 
-Version: `2.0.0-proposal` (AI-17)
-Main Backend Checkpoint: `c21dc03f4ec1b7a8ada3a4d31635c415cf176e34`
-Source of Truth: [BATCH4E_AI_CONTRACT.md](BATCH4E_AI_CONTRACT.md) & [batch4e_contract.json](batch4e_contract.json)
+Version: `2.1.0-accepted-offline` (AI-18 Final)
+Main Backend Checkpoint: `ff40c9ddcf3d0307d0efbf82487f3ce05b0f75ad`
+Source of Truth: [BATCH4E_AI_CONTRACT.md](BATCH4E_AI_CONTRACT.md) & [batch4e_contract.json](batch4e_contract.json) (`fixtureSchemaVersion: "1.0.0"`)
 
 ## 1. Confirmed Wire Contract Status
 | Area | Status | Details |
@@ -16,6 +16,6 @@ Source of Truth: [BATCH4E_AI_CONTRACT.md](BATCH4E_AI_CONTRACT.md) & [batch4e_con
 | Authentication / JWKS | **Blocked (architecture owner)** | `iss`, `aud`, service identity, JWKS URL, and `cryptography` installation remain pending approval. |
 
 ## 2. Documented Discrepancies
-1. **`batch4e_contract.json` vs `BATCH4E_AI_CONTRACT.md`:** `draftExpected.body.data` omits `actionKind` and `reviewFlags` (including `"verify_source"`), whereas the prose contract specifies every response includes both fields. `validate_draft_response` enforces strict mode by default (`require_strict_envelope=True`).
+1. ~~**`batch4e_contract.json` vs `BATCH4E_AI_CONTRACT.md`:** `draftExpected.body.data` omits `actionKind` and `reviewFlags`.~~ **RESOLVED in `ff40c9d`** (`actionKind: "project_estimate"`, `reviewFlags: ["verify_source"]`, 21 `resourceExamples` + `bank_transactions` `503` `unavailableResourceExamples`). Negative tests for malformed responses remain active.
 2. **Legacy `vouch_adapter.py` vs Batch 4E:** Older `GET /api/v1/ai-data/{entity_type}` interface is retained solely for AI-13/14/15 test compatibility; new integration work targets `backend/data/batch4e_contract.py`.
 3. **Consent fallback:** Local SQLite `ai_consent_records` must **not** substitute for main Vouch authoritative consent on live Batch 4E calls.

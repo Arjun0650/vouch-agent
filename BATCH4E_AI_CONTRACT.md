@@ -113,6 +113,8 @@ Maximum source size is 10,000 rows. Freshness is evaluated against the host's
 clock and configured maximum age. Source persistence and retention remain
 unapproved and unimplemented.
 
+The shared synthetic fixture at docs/fixtures/batch4e_contract.json has fixtureSchemaVersion 1.0.0 and records its V2 read and V1 draft wire versions separately. It contains one exact-shape synthetic row for every available resource, plus an explicit unavailable example for bank_transactions. It is shared input for Vouch backend, OpenCode and Antigravity contract tests. Draft success fixtures include the required actionKind and reviewFlags; verify_source is always present.
+
 The handler delegates to readFinancialSnapshotV2. Existing
 readExtendedFinancialProjection uses the bill, ledger, trial-balance,
 profit/loss, balance-sheet and cash-flow engines for unverified projections.

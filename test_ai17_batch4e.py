@@ -94,10 +94,71 @@ class AI17Batch4ETests(unittest.TestCase):
         payload = build_project_estimate_payload(draft_req["action"]["input"])
         self.assertEqual(payload, self.fixture["draftExpected"]["body"]["data"]["payload"])
 
-        # Shared fixture draftExpected omits actionKind & reviewFlags (documented discrepancy).
-        # Strict validation must reject the incomplete fixture without weakening the contract.
+        # Corrected fixture (fixtureSchemaVersion 1.0.0) passes strict validation.
+        self.assertEqual(self.fixture["fixtureSchemaVersion"], "1.0.0")
+        self.assertEqual(
+            self.fixture["contractVersions"],
+            {"financialRead": "v2", "draftPrepare": "v1"},
+        )
+        draft_ok = validate_draft_response(
+            self.fixture["draftExpected"]["body"],
+            require_strict_envelope=True,
+        )
+        self.assertEqual(draft_ok["data"]["actionKind"], "project_estimate")
+        self.assertIn("verify_source", draft_ok["data"]["reviewFlags"])
+
+        # Validate every available resource example (21) and unavailable example (bank_transactions).
+        resource_examples = self.fixture["resourceExamples"]
+        self.assertEqual(len(resource_examples), 21)
+        clock = self.fixture["clock"]
+        for kind, row in resource_examples.items():
+            meta = _meta(kind, snap="snap-fixture", source_count=1)
+            meta["businessId"] = "example-business"
+            if kind in PERIOD_REQUIRED_KINDS:
+                meta["period"] = {"from": "2026-01-01", "to": "2026-01-31"}
+            envelope = {
+                "version": "v2",
+                "state": "ready",
+                "requestedKind": kind,
+                "metadata": meta,
+                "rows": [row],
+                "nextCursor": None,
+                "completeResult": True,
+            }
+            with self.subTest(resource=kind):
+                res = validate_financial_read_response(
+                    envelope,
+                    expected_requested_kind=kind,
+                    expected_business_id="example-business",
+                    now_ms=clock["nowMs"],
+                    max_age_ms=clock["maxAgeMs"],
+                )
+                self.assertTrue(res["completeResult"])
+
+        unavailable_examples = self.fixture["unavailableResourceExamples"]
+        self.assertEqual(len(unavailable_examples), 1)
+        unavail_ex = unavailable_examples[0]
+        self.assertEqual(unavail_ex["kind"], "bank_transactions")
+        self.assertEqual(unavail_ex["status"], 503)
+        self.assertEqual(
+            validate_financial_read_response(
+                unavail_ex["body"],
+                expected_requested_kind=unavail_ex["kind"],
+            )["state"],
+            "unavailable",
+        )
+
+        # Retain negative tests: missing actionKind or reviewFlags must still be rejected.
+        for missing_key in ("actionKind", "reviewFlags"):
+            malformed = json.loads(json.dumps(self.fixture["draftExpected"]["body"]))
+            del malformed["data"][missing_key]
+            with self.subTest(missing_key=missing_key), self.assertRaises(ContractValidationError):
+                validate_draft_response(malformed, require_strict_envelope=True)
+
+        no_verify = json.loads(json.dumps(self.fixture["draftExpected"]["body"]))
+        no_verify["data"]["reviewFlags"] = ["verify_amounts"]
         with self.assertRaises(ContractValidationError):
-            validate_draft_response(self.fixture["draftExpected"]["body"], require_strict_envelope=True)
+            validate_draft_response(no_verify, require_strict_envelope=True)
 
     def test_all_22_resources_aliases_and_period_rules(self) -> None:
         self.assertEqual(len(EXTERNAL_KIND_FIELDS), 22)

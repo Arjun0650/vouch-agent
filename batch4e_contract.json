@@ -1,7 +1,14 @@
 {
   "description": "Synthetic contract examples only",
-  "clock": { "nowMs": 1767225660000, "maxAgeMs": 120000 },
-  "readRequest": { "version": "v2", "kind": "projects", "limit": 2 },
+  "clock": {
+    "nowMs": 1767225660000,
+    "maxAgeMs": 120000
+  },
+  "readRequest": {
+    "version": "v2",
+    "kind": "projects",
+    "limit": 2
+  },
   "readResponse": {
     "status": 200,
     "body": {
@@ -20,7 +27,13 @@
         "coverage": "complete",
         "sourceCount": 1
       },
-      "rows": [{ "id": "example-project", "name": "Sample site", "status": "active" }],
+      "rows": [
+        {
+          "id": "example-project",
+          "name": "Sample site",
+          "status": "active"
+        }
+      ],
       "nextCursor": null,
       "completeResult": true
     }
@@ -30,12 +43,206 @@
     "action": {
       "kind": "project_estimate",
       "input": {
-        "materials": "100", "labour": "50", "equipment": "0", "subcontractors": "0",
-        "overheads": "0", "revenue": "200", "contingencyPercent": "10", "overrunPercent": "20"
+        "materials": "100",
+        "labour": "50",
+        "equipment": "0",
+        "subcontractors": "0",
+        "overheads": "0",
+        "revenue": "200",
+        "contingencyPercent": "10",
+        "overrunPercent": "20"
       }
     }
   },
-  "draftExpected": { "status": 200, "body": { "version": "v1", "ok": true,
-    "data": { "status": "draft", "reviewRequired": true, "persistence": "transient",
-      "payload": { "totalCost": "16500", "profit": "3500" } } } }
+  "draftExpected": {
+    "status": 200,
+    "body": {
+      "version": "v1",
+      "ok": true,
+      "data": {
+        "status": "draft",
+        "reviewRequired": true,
+        "persistence": "transient",
+        "payload": {
+          "totalCost": "16500",
+          "profit": "3500"
+        },
+        "actionKind": "project_estimate",
+        "reviewFlags": [
+          "verify_source"
+        ]
+      }
+    }
+  },
+  "fixtureSchemaVersion": "1.0.0",
+  "contractVersions": {
+    "financialRead": "v2",
+    "draftPrepare": "v1"
+  },
+  "resourceExamples": {
+    "projects": {
+      "id": "synthetic-project",
+      "name": "Synthetic site",
+      "status": "active"
+    },
+    "customers": {
+      "id": "synthetic-customer",
+      "name": "Synthetic customer"
+    },
+    "suppliers": {
+      "id": "synthetic-supplier",
+      "name": "Synthetic supplier"
+    },
+    "vendors": {
+      "id": "synthetic-vendor",
+      "name": "Synthetic supplier"
+    },
+    "invoices": {
+      "id": "synthetic-invoice",
+      "number": "INV-1",
+      "date": "2026-01-01",
+      "dueDate": "2026-01-31",
+      "customerId": "synthetic-customer",
+      "status": "unpaid",
+      "totalPaise": "10000",
+      "outstandingPaise": "10000"
+    },
+    "sales_invoices": {
+      "id": "synthetic-sales-invoice",
+      "number": "INV-2",
+      "date": "2026-01-01",
+      "dueDate": "2026-01-31",
+      "customerId": "synthetic-customer",
+      "status": "unpaid",
+      "totalPaise": "10000",
+      "outstandingPaise": "10000"
+    },
+    "purchase_bills": {
+      "id": "synthetic-bill",
+      "number": "BILL-1",
+      "date": "2026-01-01",
+      "dueDate": "2026-01-31",
+      "supplierId": "synthetic-supplier",
+      "status": "open",
+      "totalPaise": "5000",
+      "outstandingPaise": "5000"
+    },
+    "expenses": {
+      "id": "synthetic-expense",
+      "date": "2026-01-02",
+      "status": "posted",
+      "amountPaise": "500",
+      "journalId": "synthetic-journal"
+    },
+    "payments": {
+      "id": "synthetic-payment",
+      "direction": "out",
+      "date": "2026-01-03",
+      "amountPaise": "500",
+      "voidedAt": null
+    },
+    "journals": {
+      "id": "synthetic-journal",
+      "number": "J-1",
+      "date": "2026-01-03",
+      "status": "posted",
+      "sourceType": "manual",
+      "reversalOf": null
+    },
+    "general_ledger": {
+      "id": "synthetic-line",
+      "entryId": "synthetic-journal",
+      "accountId": "synthetic-account",
+      "date": "2026-01-03",
+      "description": "Synthetic entry",
+      "debitPaise": "500",
+      "creditPaise": "0"
+    },
+    "trial_balance": {
+      "id": "synthetic-account",
+      "accountId": "synthetic-account",
+      "code": "100",
+      "name": "Cash",
+      "accountType": "asset",
+      "debitPaise": "500",
+      "creditPaise": "0",
+      "balancePaise": "500"
+    },
+    "profit_and_loss": {
+      "id": "income:synthetic-account",
+      "accountId": "synthetic-account",
+      "name": "Sales",
+      "category": "income",
+      "amountPaise": "10000"
+    },
+    "balance_sheet": {
+      "id": "assets:synthetic-account",
+      "accountId": "synthetic-account",
+      "name": "Cash",
+      "category": "assets",
+      "amountPaise": "10000"
+    },
+    "cash_flow": {
+      "id": "outflow",
+      "category": "operational",
+      "name": "Payments",
+      "amountPaise": "-500"
+    },
+    "budgets": {
+      "id": "synthetic-budget",
+      "projectId": "synthetic-project",
+      "category": "materials",
+      "amountPaise": "20000"
+    },
+    "milestones": {
+      "id": "synthetic-milestone",
+      "projectId": "synthetic-project",
+      "title": "Foundation",
+      "status": "planned",
+      "dueDate": "2026-02-01",
+      "amountPaise": "5000"
+    },
+    "commitments": {
+      "id": "synthetic-commitment",
+      "projectId": "synthetic-project",
+      "status": "open",
+      "amountPaise": "3000"
+    },
+    "quotations": {
+      "id": "synthetic-quotation",
+      "projectId": "synthetic-project",
+      "number": "Q-1",
+      "status": "draft",
+      "contractPaise": "12000",
+      "estimatedCostPaise": "8000"
+    },
+    "purchase_orders": {
+      "id": "synthetic-po",
+      "projectId": "synthetic-project",
+      "number": "PO-1",
+      "status": "draft",
+      "totalPaise": "12345",
+      "currency": "INR"
+    },
+    "expenditure_requests": {
+      "id": "synthetic-request",
+      "number": "ER-1",
+      "projectId": "synthetic-project",
+      "categoryAccountId": "synthetic-expense-account",
+      "status": "pending",
+      "amountPaise": "1000"
+    }
+  },
+  "unavailableResourceExamples": [
+    {
+      "kind": "bank_transactions",
+      "status": 503,
+      "body": {
+        "version": "v2",
+        "state": "unavailable",
+        "requestedKind": "bank_transactions",
+        "reason": "source_unavailable"
+      }
+    }
+  ]
 }

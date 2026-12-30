@@ -1,16 +1,17 @@
 # Vouch AI — AI-18 Integration Handoff & Readiness Report
 
-Baseline Checkpoint: `1c50ffe` (`AI-17: complete Batch 4E contract compatibility`)
-Status: **Offline intelligence, routing & Cortex Lock foundations verified; live integration blocked on Codex/OpenCode & architecture-owner approvals.**
+Baseline Checkpoint: `5cc871a` (`AI-18: Gemini-first routing, deterministic intelligence, and integration handoff`)
+Main Backend Contract Checkpoint: `ff40c9ddcf3d0307d0efbf82487f3ce05b0f75ad`
+Status: **Canonical Batch 4E contract fixture (`fixtureSchemaVersion: "1.0.0"`) accepted offline; live integration blocked on Codex/OpenCode HTTP listeners & architecture-owner approvals.**
 
 ---
 
 ## 1. Contract Compatibility & Reconciliation
-- **Authoritative Spec:** [BATCH4E_AI_CONTRACT.md](BATCH4E_AI_CONTRACT.md) & [batch4e_contract.json](batch4e_contract.json)
-- **Implementation:** [backend/data/batch4e_contract.py](backend/data/batch4e_contract.py) (preserved intact from `1c50ffe`)
-- **22 ExternalKind mappings:** Verified (`vendors -> suppliers`, `sales_invoices -> invoices`; `purchase_bills` distinct; `bank_transactions` unavailable without live source; `period` required on 5 report kinds and forbidden on the other 17).
+- **Authoritative Spec:** [BATCH4E_AI_CONTRACT.md](BATCH4E_AI_CONTRACT.md) (`11,901` bytes) & [batch4e_contract.json](batch4e_contract.json) (`6,101` bytes, `fixtureSchemaVersion: "1.0.0"`)
+- **Implementation:** [backend/data/batch4e_contract.py](backend/data/batch4e_contract.py) (strict validation preserved intact)
+- **22 ExternalKind mappings:** Verified (`21` exact-shape `resourceExamples` rows + explicit `bank_transactions` `503` `unavailableResourceExamples`; `vendors -> suppliers`, `sales_invoices -> invoices`; `purchase_bills` distinct; `period` required on 5 report kinds and forbidden on the other 17).
 - **Monetary precision:** Strict base-10 integer `*Paise` strings (arbitrary precision, >`2^53`); `null` preserved and blocks `completeResult`; no JSON numbers/floats/booleans.
-- **Unresolved discrepancy (preserved, not weakened):** `batch4e_contract.json`'s `draftExpected.body.data` omits `actionKind` and `reviewFlags` (including `"verify_source"`), while `BATCH4E_AI_CONTRACT.md` requires both. Strict validator rejects the malformed fixture until Codex supplies the corrected fixture.
+- **Previous discrepancy RESOLVED (`ff40c9d`):** `batch4e_contract.json`'s `draftExpected.body.data` now includes `"actionKind": "project_estimate"` and `"reviewFlags": ["verify_source"]` and passes strict validation. Negative tests rejecting missing `actionKind`, missing `reviewFlags`, or missing `"verify_source"` are retained in both `test_ai17_batch4e.py` and `test_ai17_contract_compat.py`.
 
 ---
 
@@ -61,7 +62,7 @@ Status: **Offline intelligence, routing & Cortex Lock foundations verified; live
 ## 5. Exact Dependencies Required from Codex & OpenCode
 
 ### From Codex (Main Vouch Backend)
-1. Corrected `batch4e_contract.json` including `actionKind` and `reviewFlags` (with `"verify_source"`) in `draftExpected.body.data`.
+1. ~~Corrected `batch4e_contract.json` including `actionKind` and `reviewFlags` (with `"verify_source"`)~~ — **RESOLVED in `ff40c9d` (`fixtureSchemaVersion: "1.0.0"`).**
 2. Live HTTP listener implementations for `POST /api/ai/v2/financial-read` and `POST /api/ai/v1/drafts/prepare`.
 3. Identity signing contract: JWKS URL, `iss`, `aud`, `RS256`/`ES256`, claim names (`sub`, `azp`, `business_id`, `portal`, `permissions`, CA `engagement_id`).
 4. Authoritative consent check/revocation contract (`scope`, `version`, `revocation_epoch`, `expires_at`).
