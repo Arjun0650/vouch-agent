@@ -1,10 +1,12 @@
 # Vouch AI — Integration API Contract (v1)
 
-Version: `1.4.0` (AI-18 — Gemini-first routing, Cortex Lock readiness & Batch 4E aligned)
+Version: `1.5.0` (AI-19 authenticated transport & AI-20 Gemini readiness aligned)
 For: Main Vouch Application (Codex / OpenCode Integration)
 Companion Reconciliation: [CODEX_CONTRACT_RECONCILIATION.md](CODEX_CONTRACT_RECONCILIATION.md)
 Batch 4E Spec: [BATCH4E_AI_CONTRACT.md](BATCH4E_AI_CONTRACT.md) (`backend/data/batch4e_contract.py`)
 AI-18 Handoff: [AI18_INTEGRATION_HANDOFF.md](AI18_INTEGRATION_HANDOFF.md)
+AI-19 Transport Handoff: [AI19_TRANSPORT_HANDOFF.md](AI19_TRANSPORT_HANDOFF.md)
+AI-20 Gemini Readiness: [AI20_GEMINI_READINESS.md](AI20_GEMINI_READINESS.md)
 
 > **Coordination Note:** Clearly distinguishes **Implemented AI endpoints** from
 > **Proposed main Vouch endpoints**. Internal TypeScript adapters in the main
