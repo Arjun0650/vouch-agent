@@ -93,7 +93,7 @@ class DataEnvelope:
 
 
 def safe_sum_minor_units(envelope: DataEnvelope, minor_field: str) -> Dict[str, Any]:
-    """Sum exact integer minor units while refusing to present partial data as complete."""
+    """Sum exact integer minor units only from a fresh, complete, fully-valued envelope."""
     if envelope.unavailable_reason:
         return {
             "status": "unavailable",
@@ -101,7 +101,19 @@ def safe_sum_minor_units(envelope: DataEnvelope, minor_field: str) -> Dict[str, 
             "is_complete": False,
             "total_minor": None,
         }
-    if not envelope.is_complete or envelope.next_cursor is not None:
+    if envelope.is_stale:
+        return {
+            "status": "stale",
+            "reason": "Snapshot is stale; an authoritative total cannot be reported.",
+            "is_complete": False,
+            "total_minor": None,
+            "as_of": envelope.as_of,
+        }
+    if (
+        not envelope.is_complete
+        or envelope.next_cursor is not None
+        or (envelope.total_available is not None and envelope.total_available != len(envelope.records))
+    ):
         return {
             "status": "incomplete",
             "reason": "Dataset is paginated or incomplete; partial sum cannot be reported as a full total.",
@@ -121,15 +133,23 @@ def safe_sum_minor_units(envelope: DataEnvelope, minor_field: str) -> Dict[str, 
                 f"Expected integer minor units in '{minor_field}', got {type(raw).__name__}."
             )
         total += raw
+    if missing:
+        return {
+            "status": "incomplete",
+            "reason": "At least one record has no value for the requested monetary field.",
+            "is_complete": False,
+            "total_minor": None,
+            "records_seen": len(envelope.records),
+            "missing_values": missing,
+            "as_of": envelope.as_of,
+        }
     return {
         "status": "ok",
         "is_complete": True,
         "total_minor": total,
-        "excluded_missing": missing,
         "as_of": envelope.as_of,
-        "is_stale": envelope.is_stale,
+        "is_stale": False,
     }
-
 
 def parse_envelope(entity_type: str, business_id: str, payload: Any) -> DataEnvelope:
     """Parse either a v1.1 envelope dict or legacy raw JSON list safely."""

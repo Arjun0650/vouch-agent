@@ -13,6 +13,7 @@ and fail-closed behaviour whenever authoritative consent is unavailable.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from datetime import date, datetime, timezone
@@ -27,7 +28,8 @@ DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_SOURCE_ROWS = 10_000
 MAX_PAGE_LIMIT = 100
 
-_PAISE_RE = re.compile(r"^-?\d+$")
+_PAISE_RE = re.compile(r"^\d+$")
+_SIGNED_PAISE_RE = re.compile(r"^-?\d+$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 CANONICAL_KIND_ALIASES: Dict[str, str] = {
@@ -129,7 +131,7 @@ class AuthoritativeConsentUnavailableError(RuntimeError):
 
 
 def canonical_kind(kind: str) -> str:
-    if kind not in EXTERNAL_KIND_FIELDS:
+    if not isinstance(kind, str) or kind not in EXTERNAL_KIND_FIELDS:
         raise ContractValidationError(f"Unsupported ExternalKind: {kind!r}", code="invalid_request")
     return CANONICAL_KIND_ALIASES.get(kind, kind)
 
@@ -150,11 +152,15 @@ def parse_paise_str(
         raise ContractValidationError(
             f"Field '{field_name}' must be a decimal integer string, got {type(value).__name__}."
         )
-    if not _PAISE_RE.match(value):
+    pattern = _SIGNED_PAISE_RE if allow_negative else _PAISE_RE
+    if not pattern.fullmatch(value) or (allow_negative and value.startswith("-") and not value[1:].strip("0")):
         raise ContractValidationError(
             f"Field '{field_name}' contains malformed minor-unit value: {value!r}."
         )
-    parsed = int(value)
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ContractValidationError(f"Field '{field_name}' is outside the supported integer range.") from exc
     if not allow_negative and parsed < 0:
         raise ContractValidationError(
             f"Field '{field_name}' must be nonnegative, got {parsed}."
@@ -164,15 +170,13 @@ def parse_paise_str(
 
 def rupees_to_paise_str(value: Any) -> str:
     """Convert an exact decimal rupee string/value into an integer paise string."""
-    if isinstance(value, bool) or isinstance(value, float):
+    if isinstance(value, bool) or isinstance(value, float) or not isinstance(value, str):
         raise ContractValidationError("Rupee amounts must be decimal strings, not float or bool.")
-    try:
-        dec = Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError) as exc:
-        raise ContractValidationError(f"Invalid decimal rupee value: {value!r}") from exc
-    if not dec.is_finite():
-        raise ContractValidationError(f"Non-finite rupee value: {value!r}")
-    return str(int((dec * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
+    if not re.fullmatch(r"\d+(?:\.\d{1,2})?", value):
+        raise ContractValidationError("Rupee amounts must be nonnegative decimal strings with at most two places.")
+    whole, dot, fraction = value.partition(".")
+    minor = whole + (fraction.ljust(2, "0") if dot else "00")
+    return minor.lstrip("0") or "0"
 
 
 def _parse_iso_date(val: Any, label: str) -> date:
@@ -241,8 +245,8 @@ def build_financial_read_request(
         if not isinstance(cursor["snapshotId"], str) or not cursor["snapshotId"]:
             raise ContractValidationError("cursor.snapshotId must be a nonempty string.", code="invalid_request")
         offset = cursor["offset"]
-        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
-            raise ContractValidationError("cursor.offset must be a nonnegative integer.", code="invalid_request")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 1:
+            raise ContractValidationError("cursor.offset must be a positive integer.", code="invalid_request")
 
     body: Dict[str, Any] = {"version": "v2", "kind": kind, "limit": limit}
     if period is not None:
@@ -258,6 +262,8 @@ def validate_financial_read_response(
     expected_requested_kind: Optional[str] = None,
     expected_business_id: Optional[str] = None,
     expected_snapshot_id: Optional[str] = None,
+    expected_period: Optional[Dict[str, str]] = None,
+    expected_cursor_offset: int = 0,
     now_ms: Optional[int] = None,
     max_age_ms: Optional[int] = None,
 ) -> Dict[str, Any]:
@@ -266,8 +272,12 @@ def validate_financial_read_response(
         raise ContractValidationError("Response must be a dict with version='v2'.")
 
     if payload.get("ok") is False:
+        if set(payload.keys()) != {"version", "ok", "error"}:
+            raise ContractValidationError("V2 error envelope has unexpected fields.")
         err = payload.get("error")
-        if not isinstance(err, dict) or err.get("code") not in ALLOWED_READ_ERROR_CODES:
+        if (not isinstance(err, dict) or set(err.keys()) != {"code", "retryable"}
+                or not isinstance(err.get("code"), str)
+                or err.get("code") not in ALLOWED_READ_ERROR_CODES):
             raise ContractValidationError("Invalid v2 error envelope.")
         if not isinstance(err.get("retryable"), bool):
             raise ContractValidationError("Error envelope must include boolean retryable.")
@@ -275,15 +285,24 @@ def validate_financial_read_response(
 
     state = payload.get("state")
     if state == "unavailable":
+        if set(payload.keys()) != {"version", "state", "requestedKind", "reason"}:
+            raise ContractValidationError("Unavailable response has unexpected fields.")
+        req_kind = payload.get("requestedKind")
+        if req_kind not in EXTERNAL_KIND_FIELDS:
+            raise ContractValidationError("Unavailable response requestedKind is invalid.")
+        if expected_requested_kind and req_kind != expected_requested_kind:
+            raise ContractValidationError("Unavailable response requestedKind mismatch.")
         if payload.get("reason") not in ("source_unavailable", "invalid_source"):
             raise ContractValidationError("Unavailable response must specify valid reason.")
         return payload
 
     if state not in ("ready", "stale"):
         raise ContractValidationError(f"Unsupported response state: {state!r}")
+    if set(payload.keys()) != {"version", "state", "requestedKind", "metadata", "rows", "nextCursor", "completeResult"}:
+        raise ContractValidationError("Financial response has unexpected or missing fields.")
 
     req_kind = payload.get("requestedKind")
-    if req_kind not in EXTERNAL_KIND_FIELDS:
+    if not isinstance(req_kind, str) or req_kind not in EXTERNAL_KIND_FIELDS:
         raise ContractValidationError(f"Invalid requestedKind: {req_kind!r}")
     if expected_requested_kind and req_kind != expected_requested_kind:
         raise ContractValidationError(f"requestedKind mismatch: expected {expected_requested_kind}, got {req_kind}.")
@@ -291,6 +310,12 @@ def validate_financial_read_response(
     meta = payload.get("metadata")
     if not isinstance(meta, dict):
         raise ContractValidationError("Missing metadata object.")
+    meta_keys = {"snapshotId", "businessId", "kind", "asOf", "observedAt", "sourceRef",
+                 "currency", "immutable", "coverage", "sourceCount"}
+    if "period" in meta:
+        meta_keys.add("period")
+    if set(meta.keys()) != meta_keys:
+        raise ContractValidationError("Snapshot metadata has unexpected or missing fields.")
     exp_canonical = canonical_kind(req_kind)
     if meta.get("kind") != exp_canonical:
         raise ContractValidationError(f"metadata.kind must be canonical '{exp_canonical}', got {meta.get('kind')!r}.")
@@ -300,6 +325,8 @@ def validate_financial_read_response(
         raise ContractValidationError("metadata.immutable must be true for v2 snapshots.")
     if meta.get("coverage") not in ("complete", "bounded"):
         raise ContractValidationError("metadata.coverage must be 'complete' or 'bounded'.")
+    if meta.get("coverage") == "complete" and meta.get("sourceCount") is None:
+        raise ContractValidationError("Complete coverage requires a known sourceCount.")
     if meta.get("sourceRef") == "source_unverified" and payload.get("completeResult") is True:
         raise ContractValidationError("Unverified legacy sources must not certify completeResult=true.")
 
@@ -310,9 +337,29 @@ def validate_financial_read_response(
         raise ContractValidationError("Snapshot identity changed across pages.", code="stale_cursor")
     if expected_business_id and meta.get("businessId") != expected_business_id:
         raise ContractValidationError("metadata.businessId does not match expected business.")
+    if not isinstance(meta.get("businessId"), str) or not meta["businessId"]:
+        raise ContractValidationError("metadata.businessId must be nonempty.")
+
+    meta_period = meta.get("period")
+    if req_kind in PERIOD_REQUIRED_KINDS:
+        if not isinstance(meta_period, dict) or set(meta_period.keys()) != {"from", "to"}:
+            raise ContractValidationError("Report snapshot metadata must include period {from, to}.")
+        start, end = _parse_iso_date(meta_period["from"], "metadata.period.from"), _parse_iso_date(meta_period["to"], "metadata.period.to")
+        if start > end:
+            raise ContractValidationError("metadata.period.from must not be after metadata.period.to.")
+        if expected_period is not None and meta_period != expected_period:
+            raise ContractValidationError("Snapshot period does not match the requested period.")
+    elif meta_period is not None:
+        raise ContractValidationError("Non-report snapshot metadata must omit period.")
+    elif expected_period is not None:
+        raise ContractValidationError("Unexpected period for this resource.")
 
     as_of_ms = _parse_utc_timestamp_ms(meta.get("asOf"), "metadata.asOf")
-    _parse_utc_timestamp_ms(meta.get("observedAt"), "metadata.observedAt")
+    observed_ms = _parse_utc_timestamp_ms(meta.get("observedAt"), "metadata.observedAt")
+    if as_of_ms > observed_ms:
+        raise ContractValidationError("metadata.asOf cannot be later than observedAt.")
+    if not isinstance(meta.get("sourceRef"), str) or not meta["sourceRef"].strip():
+        raise ContractValidationError("metadata.sourceRef must be nonempty.")
 
     src_count = meta.get("sourceCount")
     if src_count is not None:
@@ -326,6 +373,10 @@ def validate_financial_read_response(
     complete_result = payload.get("completeResult")
     if not isinstance(rows, list) or not isinstance(complete_result, bool):
         raise ContractValidationError("rows must be a list and completeResult must be a boolean.")
+    if len(rows) > MAX_PAGE_LIMIT:
+        raise ContractValidationError(f"Response exceeds max page limit {MAX_PAGE_LIMIT}.")
+    if src_count is not None and src_count < len(rows):
+        raise ContractValidationError("metadata.sourceCount cannot be smaller than the page.")
 
     if state == "stale":
         if rows != [] or next_cursor is not None or complete_result is not False:
@@ -335,6 +386,8 @@ def validate_financial_read_response(
     # Check freshness against host clock if provided
     if now_ms is not None and max_age_ms is not None and (now_ms - as_of_ms) > max_age_ms:
         raise ContractValidationError("Snapshot exceeds configured max_age_ms.", code="stale_cursor")
+    if now_ms is not None and (observed_ms > now_ms or as_of_ms > now_ms):
+        raise ContractValidationError("Snapshot timestamps cannot be in the future.")
 
     # Validate row fields, exact paise strings, ordering, and uniqueness
     expected_fields = ("id",) + EXTERNAL_KIND_FIELDS[exp_canonical]
@@ -374,6 +427,14 @@ def validate_financial_read_response(
     if next_cursor is not None:
         if not isinstance(next_cursor, dict) or set(next_cursor.keys()) != {"snapshotId", "offset"}:
             raise ContractValidationError("nextCursor must have exact keys {snapshotId, offset}.")
+        offset = next_cursor["offset"]
+        if (next_cursor["snapshotId"] != snap_id or isinstance(offset, bool)
+                or not isinstance(offset, int) or offset <= 0):
+            raise ContractValidationError("nextCursor identity or offset is invalid.", code="stale_cursor")
+        if offset != expected_cursor_offset + len(rows):
+            raise ContractValidationError("nextCursor.offset does not follow this page.", code="stale_cursor")
+        if not rows:
+            raise ContractValidationError("A page with nextCursor must contain rows.", code="stale_cursor")
         if next_cursor["snapshotId"] != snap_id:
             raise ContractValidationError("nextCursor.snapshotId must match metadata.snapshotId.", code="stale_cursor")
         if complete_result:
@@ -383,6 +444,15 @@ def validate_financial_read_response(
         raise ContractValidationError("completeResult must be false when metadata.coverage is 'bounded'.")
     if has_null_amount and complete_result:
         raise ContractValidationError("completeResult must be false when any monetary amount is null.")
+    if complete_result and (
+        meta["coverage"] != "complete" or src_count is None or src_count != len(rows)
+        or expected_cursor_offset != 0 or now_ms is None or max_age_ms is None
+    ):
+        raise ContractValidationError("completeResult requires a fresh single-page complete snapshot.")
+
+    if exp_canonical == "purchase_orders":
+        if any(row.get("currency") != "INR" for row in rows):
+            raise ContractValidationError("purchase_orders.currency must be 'INR'.")
 
     return payload
 
@@ -393,7 +463,7 @@ def build_project_estimate_payload(estimate_input: Dict[str, Any]) -> Dict[str, 
         "materials", "labour", "equipment", "subcontractors",
         "overheads", "revenue", "contingencyPercent", "overrunPercent",
     }
-    if set(estimate_input.keys()) != required:
+    if not isinstance(estimate_input, dict) or set(estimate_input.keys()) != required:
         raise ContractValidationError(
             f"project_estimate requires exact fields: {sorted(required)}",
             code="invalid_request",
@@ -402,7 +472,8 @@ def build_project_estimate_payload(estimate_input: Dict[str, Any]) -> Dict[str, 
         int(rupees_to_paise_str(estimate_input[k]))
         for k in ("materials", "labour", "equipment", "subcontractors", "overheads")
     )
-    contingency_pct = Decimal(str(estimate_input["contingencyPercent"]))
+    contingency_pct = _decimal_string(estimate_input["contingencyPercent"], "contingencyPercent")
+    _decimal_string(estimate_input["overrunPercent"], "overrunPercent")
     contingency_paise = int(
         (Decimal(base_paise) * contingency_pct / Decimal("100"))
         .quantize(Decimal("1"), rounding=ROUND_HALF_UP)
@@ -413,74 +484,188 @@ def build_project_estimate_payload(estimate_input: Dict[str, Any]) -> Dict[str, 
     return {"totalCost": str(total_cost), "profit": str(profit)}
 
 
+def _require_exact_fields(value: Any, required: set[str], optional: set[str], label: str) -> Dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ContractValidationError(f"{label} must be a JSON object.", code="invalid_request")
+    keys = set(value)
+    if not required.issubset(keys) or keys - required - optional:
+        raise ContractValidationError(
+            f"{label} fields do not match the contract; missing={sorted(required - keys)}, "
+            f"unknown={sorted(keys - required - optional)}.",
+            code="invalid_request",
+        )
+    return value
+
+
+def _required_text(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ContractValidationError(f"{label} must be a nonempty string.", code="invalid_request")
+    return value
+
+
+def _decimal_string(value: Any, label: str, *, allow_zero: bool = True) -> Decimal:
+    if not isinstance(value, str) or not re.fullmatch(r"\d+(?:\.\d+)?", value):
+        raise ContractValidationError(f"{label} must be a nonnegative decimal string.", code="invalid_request")
+    try:
+        result = Decimal(value)
+    except InvalidOperation as exc:
+        raise ContractValidationError(f"{label} must be a finite decimal string.", code="invalid_request") from exc
+    if not result.is_finite() or (not allow_zero and result <= 0):
+        raise ContractValidationError(f"{label} is outside the supported range.", code="invalid_request")
+    return result
+
+
+def _iso_date(value: Any, label: str) -> None:
+    if not isinstance(value, str) or not _ISO_DATE_RE.fullmatch(value):
+        raise ContractValidationError(f"{label} must be an ISO date.", code="invalid_request")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ContractValidationError(f"{label} must be a valid ISO date.", code="invalid_request") from exc
+
+
+def _validate_document_line(line: Any, label: str) -> None:
+    required = {"itemId", "description", "hsnSac", "quantity", "ratePaise", "discountPaise", "taxPercent"}
+    line = _require_exact_fields(line, required, set(), label)
+    if line["itemId"] is not None:
+        _required_text(line["itemId"], f"{label}.itemId")
+    if not isinstance(line["description"], str) or not isinstance(line["hsnSac"], str):
+        raise ContractValidationError(f"{label} description and hsnSac must be strings.", code="invalid_request")
+    _decimal_string(line["quantity"], f"{label}.quantity", allow_zero=False)
+    parse_paise_str(line["ratePaise"], allow_negative=False, allow_null=False, field_name=f"{label}.ratePaise")
+    parse_paise_str(line["discountPaise"], allow_negative=False, allow_null=False, field_name=f"{label}.discountPaise")
+    _decimal_string(line["taxPercent"], f"{label}.taxPercent")
+
+
+def _validate_json_value(value: Any, label: str = "payload") -> None:
+    if value is None or isinstance(value, (str, bool, int)):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ContractValidationError(f"{label} contains a non-finite number.")
+        return
+    if isinstance(value, list):
+        for index, child in enumerate(value):
+            _validate_json_value(child, f"{label}[{index}]")
+        return
+    if isinstance(value, dict):
+        if any(not isinstance(key, str) for key in value):
+            raise ContractValidationError(f"{label} object keys must be strings.")
+        for key, child in value.items():
+            _validate_json_value(child, f"{label}.{key}")
+        return
+    raise ContractValidationError(f"{label} contains a value outside JsonValue.")
+
+
 def _validate_structured_action(action: Any) -> str:
     if not isinstance(action, dict):
         raise ContractValidationError("action must be a JSON object.", code="invalid_request")
     kind = action.get("kind")
     if kind == "voice_derived":
-        if not isinstance(action.get("transcript"), str) or not action["transcript"].strip():
-            raise ContractValidationError("voice_derived requires nonempty transcript.", code="invalid_request")
-        inner = action.get("action")
+        action = _require_exact_fields(action, {"kind", "transcript", "action"}, set(), "voice_derived")
+        _required_text(action["transcript"], "voice_derived.transcript")
+        inner = action["action"]
         if not isinstance(inner, dict) or inner.get("kind") not in ALLOWED_STRUCTURED_ACTION_KINDS:
             raise ContractValidationError("voice_derived.action must be a valid StructuredAction.", code="invalid_request")
         _validate_structured_action(inner)
         return "voice_derived"
 
-    if kind not in ALLOWED_STRUCTURED_ACTION_KINDS:
+    if not isinstance(kind, str) or kind not in ALLOWED_STRUCTURED_ACTION_KINDS:
         raise ContractValidationError(f"Unsupported draft action kind: {kind!r}", code="invalid_request")
 
     if kind == "project_estimate":
-        build_project_estimate_payload(action.get("input") or {})
-    elif kind == "communication":
-        inp = action.get("input")
-        if not isinstance(inp, dict) or inp.get("kind") not in ALLOWED_COMMUNICATION_KINDS:
-            raise ContractValidationError("Unsupported communication kind.", code="invalid_request")
+        action = _require_exact_fields(action, {"kind", "input"}, set(), "project_estimate")
+        build_project_estimate_payload(action["input"])
+    elif kind == "quotation":
+        action = _require_exact_fields(
+            action,
+            {"kind", "requestId", "customerId", "title", "estimate", "lines", "targetMarginBasisPoints"},
+            set(),
+            "quotation",
+        )
+        for field in ("requestId", "customerId", "title"):
+            _required_text(action[field], f"quotation.{field}")
+        build_project_estimate_payload(action["estimate"])
+        if not isinstance(action["lines"], list) or not action["lines"]:
+            raise ContractValidationError("quotation.lines must contain at least one line.", code="invalid_request")
+        for index, line in enumerate(action["lines"]):
+            line = _require_exact_fields(line, {"description", "quantity", "unitPaise"}, set(), f"quotation.lines[{index}]")
+            if not isinstance(line["description"], str):
+                raise ContractValidationError("quotation line description must be a string.", code="invalid_request")
+            _decimal_string(line["quantity"], "quotation line quantity", allow_zero=False)
+            parse_paise_str(line["unitPaise"], allow_negative=False, allow_null=False, field_name="unitPaise")
+        margin = action["targetMarginBasisPoints"]
+        if margin is not None:
+            parse_paise_str(margin, allow_negative=False, allow_null=False, field_name="targetMarginBasisPoints")
     elif kind in ("sales_invoice", "purchase_bill"):
-        if action.get("taxMode") not in ALLOWED_TAX_MODES:
+        required = {"kind", "counterpartyId", "date", "dueDate", "taxMode", "lines"}
+        action = _require_exact_fields(action, required, set(), kind)
+        _required_text(action["counterpartyId"], f"{kind}.counterpartyId")
+        _iso_date(action["date"], f"{kind}.date")
+        _iso_date(action["dueDate"], f"{kind}.dueDate")
+        if not isinstance(action["taxMode"], str) or action["taxMode"] not in ALLOWED_TAX_MODES:
             raise ContractValidationError("taxMode must be 'none', 'intra', or 'inter'.", code="invalid_request")
-        lines = action.get("lines")
-        if not isinstance(lines, list) or not lines:
+        if not isinstance(action["lines"], list) or not action["lines"]:
             raise ContractValidationError(f"{kind} requires at least one line.", code="invalid_request")
-        for line in lines:
-            parse_paise_str(line.get("ratePaise"), allow_negative=False, allow_null=False, field_name="ratePaise")
-            parse_paise_str(line.get("discountPaise"), allow_negative=False, allow_null=False, field_name="discountPaise")
+        for index, line in enumerate(action["lines"]):
+            _validate_document_line(line, f"{kind}.lines[{index}]")
     elif kind == "journal":
-        lines = action.get("lines")
+        action = _require_exact_fields(action, {"kind", "date", "memo", "lines"}, set(), "journal")
+        _iso_date(action["date"], "journal.date")
+        if not isinstance(action["memo"], str):
+            raise ContractValidationError("journal.memo must be a string.", code="invalid_request")
+        lines = action["lines"]
         if not isinstance(lines, list) or len(lines) < 2:
             raise ContractValidationError("journal requires at least 2 lines.", code="invalid_request")
         debit_total = 0
         credit_total = 0
-        for line in lines:
-            d = parse_paise_str(line.get("debitPaise"), allow_negative=False, allow_null=False, field_name="debitPaise")
-            c = parse_paise_str(line.get("creditPaise"), allow_negative=False, allow_null=False, field_name="creditPaise")
-            debit_total += d or 0
-            credit_total += c or 0
+        for index, raw_line in enumerate(lines):
+            line = _require_exact_fields(
+                raw_line, {"accountId", "debitPaise", "creditPaise"}, {"description"}, f"journal.lines[{index}]"
+            )
+            _required_text(line["accountId"], f"journal.lines[{index}].accountId")
+            if "description" in line and not isinstance(line["description"], str):
+                raise ContractValidationError("journal line description must be a string.", code="invalid_request")
+            debit = parse_paise_str(line["debitPaise"], allow_negative=False, allow_null=False, field_name="debitPaise") or 0
+            credit = parse_paise_str(line["creditPaise"], allow_negative=False, allow_null=False, field_name="creditPaise") or 0
+            if bool(debit) == bool(credit):
+                raise ContractValidationError("Each journal line must have exactly one positive side.", code="invalid_request")
+            debit_total += debit
+            credit_total += credit
         if debit_total != credit_total:
             raise ContractValidationError(
                 f"journal lines must balance in integer paise (debit={debit_total}, credit={credit_total}).",
                 code="invalid_request",
             )
     elif kind == "expenditure":
-        inp = action.get("input")
-        if not isinstance(inp, dict) or "amountRupees" not in inp:
-            raise ContractValidationError("expenditure requires input.amountRupees.", code="invalid_request")
+        action = _require_exact_fields(action, {"kind", "input"}, set(), "expenditure")
+        inp = _require_exact_fields(
+            action["input"], {"claimantName", "description", "amountRupees", "categoryAccountId", "date"},
+            set(), "expenditure.input",
+        )
+        _required_text(inp["claimantName"], "expenditure.input.claimantName")
+        if not isinstance(inp["description"], str):
+            raise ContractValidationError("expenditure.input.description must be a string.", code="invalid_request")
         rupees_to_paise_str(inp["amountRupees"])
+        _required_text(inp["categoryAccountId"], "expenditure.input.categoryAccountId")
+        _iso_date(inp["date"], "expenditure.input.date")
     elif kind == "document_extraction":
-        if not isinstance(action.get("text"), str):
+        action = _require_exact_fields(action, {"kind", "text"}, set(), "document_extraction")
+        if not isinstance(action["text"], str):
             raise ContractValidationError("document_extraction requires string text.", code="invalid_request")
-    elif kind == "quotation":
-        if not isinstance(action.get("estimate"), dict):
-            raise ContractValidationError("quotation requires estimate object.", code="invalid_request")
-        build_project_estimate_payload(action["estimate"])
-        if action.get("targetMarginBasisPoints") is not None:
-            parse_paise_str(
-                action["targetMarginBasisPoints"],
-                allow_negative=False,
-                allow_null=False,
-                field_name="targetMarginBasisPoints",
-            )
+    elif kind == "communication":
+        action = _require_exact_fields(action, {"kind", "input"}, set(), "communication")
+        inp = _require_exact_fields(
+            action["input"], {"requestId", "kind", "audience", "subject", "body", "relatedIds"},
+            set(), "communication.input",
+        )
+        if not isinstance(inp["kind"], str) or inp["kind"] not in ALLOWED_COMMUNICATION_KINDS:
+            raise ContractValidationError("Unsupported communication kind.", code="invalid_request")
+        for field in ("requestId", "audience", "subject", "body"):
+            _required_text(inp[field], f"communication.input.{field}")
+        if not isinstance(inp["relatedIds"], list) or any(not isinstance(item, str) or not item for item in inp["relatedIds"]):
+            raise ContractValidationError("communication.input.relatedIds must be an array of nonempty strings.", code="invalid_request")
     return kind
-
 
 def validate_draft_request(payload: Any) -> Dict[str, Any]:
     if not isinstance(payload, dict) or payload.get("version") != "v1":
@@ -491,7 +676,7 @@ def validate_draft_request(payload: Any) -> Dict[str, Any]:
         raise ContractValidationError(f"Unknown DraftRequest fields: {sorted(extra)}", code="invalid_request")
     _validate_structured_action(payload.get("action"))
     flags = payload.get("reviewFlags") or []
-    if not isinstance(flags, list) or any(f not in ALLOWED_REVIEW_FLAGS for f in flags):
+    if not isinstance(flags, list) or any(not isinstance(f, str) or f not in ALLOWED_REVIEW_FLAGS for f in flags):
         raise ContractValidationError("Invalid reviewFlags.", code="invalid_request")
     req_id = payload.get("requestId")
     if req_id is not None and (not isinstance(req_id, str) or not req_id.strip()):
@@ -499,33 +684,63 @@ def validate_draft_request(payload: Any) -> Dict[str, Any]:
     return payload
 
 
-def validate_draft_response(payload: Any, *, require_strict_envelope: bool = True) -> Dict[str, Any]:
+def validate_draft_response(
+    payload: Any,
+    *,
+    require_strict_envelope: bool = True,
+    expected_action_kind: Optional[str] = None,
+) -> Dict[str, Any]:
     if not isinstance(payload, dict) or payload.get("version") != "v1":
         raise ContractValidationError("DraftResponse must have version='v1'.")
     if payload.get("ok") is False:
+        if set(payload.keys()) != {"version", "ok", "error"}:
+            raise ContractValidationError("DraftResponse error envelope has unexpected fields.")
         err = payload.get("error")
-        if not isinstance(err, dict) or err.get("code") not in ALLOWED_DRAFT_ERROR_CODES:
+        if (
+            not isinstance(err, dict)
+            or set(err.keys()) != {"code", "retryable"}
+            or not isinstance(err.get("code"), str)
+            or err.get("code") not in ALLOWED_DRAFT_ERROR_CODES
+            or not isinstance(err.get("retryable"), bool)
+        ):
             raise ContractValidationError("Invalid DraftResponse error envelope.")
         return payload
-    if payload.get("ok") is not True:
-        raise ContractValidationError("DraftResponse must specify boolean ok.")
+    if payload.get("ok") is not True or set(payload.keys()) != {"version", "ok", "data"}:
+        raise ContractValidationError("DraftResponse must be the exact success envelope.")
     data = payload.get("data")
     if not isinstance(data, dict):
         raise ContractValidationError("DraftResponse missing data object.")
+    allowed = {"status", "actionKind", "reviewRequired", "reviewFlags", "payload", "persistence", "draftId"}
+    if set(data.keys()) - allowed:
+        raise ContractValidationError("DraftResponse.data contains unexpected fields.")
+    required = {"status", "actionKind", "reviewRequired", "reviewFlags", "payload", "persistence"}
+    if not required.issubset(data):
+        raise ContractValidationError("DraftResponse.data is missing required contract fields.")
     if data.get("status") != "draft" or data.get("reviewRequired") is not True:
         raise ContractValidationError("DraftResponse must have status='draft' and reviewRequired=true.")
-    if data.get("persistence") not in ("transient", "stored"):
+    action_kind = data.get("actionKind")
+    if not isinstance(action_kind, str) or action_kind not in ALLOWED_DRAFT_KINDS:
+        raise ContractValidationError("DraftResponse.data.actionKind is missing or invalid.")
+    if expected_action_kind is not None and action_kind != expected_action_kind:
+        raise ContractValidationError("DraftResponse actionKind does not match the requested action.")
+    flags = data.get("reviewFlags")
+    if (
+        not isinstance(flags, list)
+        or "verify_source" not in flags
+        or any(not isinstance(flag, str) or flag not in ALLOWED_REVIEW_FLAGS for flag in flags)
+    ):
+        raise ContractValidationError("DraftResponse.data.reviewFlags must include 'verify_source'.")
+    if len(flags) != len(set(flags)):
+        raise ContractValidationError("DraftResponse.data.reviewFlags must not contain duplicates.")
+    _validate_json_value(data["payload"])
+    persistence = data.get("persistence")
+    if persistence not in ("transient", "stored"):
         raise ContractValidationError("DraftResponse.data.persistence must be 'transient' or 'stored'.")
-    if data["persistence"] == "stored" and not data.get("draftId"):
-        raise ContractValidationError("Stored draft must include draftId.")
-    if require_strict_envelope:
-        if data.get("actionKind") not in ALLOWED_DRAFT_KINDS:
-            raise ContractValidationError("DraftResponse.data.actionKind missing or invalid.")
-        flags = data.get("reviewFlags")
-        if not isinstance(flags, list) or "verify_source" not in flags:
-            raise ContractValidationError("DraftResponse.data.reviewFlags must include 'verify_source'.")
+    if persistence == "stored":
+        _required_text(data.get("draftId"), "DraftResponse.data.draftId")
+    elif "draftId" in data:
+        raise ContractValidationError("Transient draft must not claim a draftId.")
     return payload
-
 
 def ensure_authoritative_consent_available(consent_checker: Optional[Callable[[], bool]] = None) -> None:
     """Fail closed when the main application's authoritative consent service is unavailable."""
@@ -581,6 +796,8 @@ class Batch4EFinancialClient:
             expected_requested_kind=kind,
             expected_business_id=expected_business_id,
             expected_snapshot_id=cursor["snapshotId"] if cursor else None,
+            expected_period=period,
+            expected_cursor_offset=cursor["offset"] if cursor else 0,
             now_ms=now_ms,
             max_age_ms=max_age_ms,
         )
@@ -595,13 +812,15 @@ class Batch4EFinancialClient:
         now_ms: Optional[int] = None,
         max_age_ms: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Fetch all pages of one immutable snapshot, guarding against drift and duplicates."""
+        """Fetch all pages of one immutable snapshot without promoting incomplete coverage."""
         cursor: Optional[Dict[str, Any]] = None
         snapshot_id: Optional[str] = None
+        metadata_signature: Optional[Tuple[Any, ...]] = None
         seen_ids: set[str] = set()
         seen_offsets: set[int] = set()
         all_rows: List[Dict[str, Any]] = []
         last_meta: Optional[Dict[str, Any]] = None
+        missing_money = False
 
         while True:
             page = self.read_page(
@@ -620,26 +839,39 @@ class Batch4EFinancialClient:
             last_meta = meta
             if snapshot_id is None:
                 snapshot_id = meta["snapshotId"]
+                signature_keys = ("businessId", "kind", "period", "asOf", "observedAt",
+                                  "sourceRef", "currency", "immutable", "coverage", "sourceCount")
+                metadata_signature = tuple(meta.get(key) for key in signature_keys)
             elif meta["snapshotId"] != snapshot_id:
                 raise ContractValidationError("Snapshot identity changed mid-pagination.", code="stale_cursor")
+            else:
+                signature_keys = ("businessId", "kind", "period", "asOf", "observedAt",
+                                  "sourceRef", "currency", "immutable", "coverage", "sourceCount")
+                if tuple(meta.get(key) for key in signature_keys) != metadata_signature:
+                    raise ContractValidationError("Snapshot metadata changed mid-pagination.", code="stale_cursor")
 
             for row in page["rows"]:
                 if row["id"] in seen_ids:
                     raise ContractValidationError(f"Duplicate row id '{row['id']}' across pages.")
                 seen_ids.add(row["id"])
+                missing_money = missing_money or any(
+                    key.endswith("Paise") and value is None for key, value in row.items()
+                )
                 all_rows.append(row)
 
             nxt = page["nextCursor"]
             if nxt is None:
                 break
             if nxt["offset"] in seen_offsets:
-                raise ContractValidationError("Cursor offset repeated; aborting pagination.")
+                raise ContractValidationError("Cursor offset repeated; aborting pagination.", code="stale_cursor")
             seen_offsets.add(nxt["offset"])
             cursor = nxt
 
-        if last_meta and last_meta.get("sourceCount") is not None and len(all_rows) != last_meta["sourceCount"]:
+        source_count = last_meta.get("sourceCount") if last_meta else None
+        if source_count is not None and len(all_rows) != source_count:
             raise ContractValidationError(
-                f"Page aggregation mismatch: expected {last_meta['sourceCount']} rows, got {len(all_rows)}."
+                f"Page aggregation mismatch: expected {source_count} rows, got {len(all_rows)}.",
+                code="stale_cursor",
             )
         return {
             "version": "v2",
@@ -649,12 +881,16 @@ class Batch4EFinancialClient:
             "rows": all_rows,
             "authoritativeComplete": bool(
                 last_meta
+                and expected_business_id
+                and now_ms is not None
+                and max_age_ms is not None
                 and last_meta["coverage"] == "complete"
                 and last_meta.get("sourceRef") != "source_unverified"
-                and (last_meta.get("sourceCount") is None or len(all_rows) == last_meta["sourceCount"])
+                and source_count is not None
+                and len(all_rows) == source_count
+                and not missing_money
             ),
         }
-
 
 class Batch4EDraftClient:
     """Transport-independent client for POST /api/ai/v1/drafts/prepare."""
@@ -683,4 +919,4 @@ class Batch4EDraftClient:
             resp = client.post(f"{self.base_url}{DRAFTS_PREPARE_PATH}", json=request_body)
             payload = resp.json()
 
-        return validate_draft_response(payload)
+        return validate_draft_response(payload, expected_action_kind=request_body["action"]["kind"])
