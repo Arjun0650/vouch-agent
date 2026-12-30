@@ -1,0 +1,41 @@
+{
+  "description": "Synthetic contract examples only",
+  "clock": { "nowMs": 1767225660000, "maxAgeMs": 120000 },
+  "readRequest": { "version": "v2", "kind": "projects", "limit": 2 },
+  "readResponse": {
+    "status": 200,
+    "body": {
+      "version": "v2",
+      "state": "ready",
+      "requestedKind": "projects",
+      "metadata": {
+        "snapshotId": "example-snapshot",
+        "businessId": "example-business",
+        "kind": "projects",
+        "asOf": "2026-01-01T00:00:00Z",
+        "observedAt": "2026-01-01T00:00:01Z",
+        "sourceRef": "synthetic",
+        "currency": "INR",
+        "immutable": true,
+        "coverage": "complete",
+        "sourceCount": 1
+      },
+      "rows": [{ "id": "example-project", "name": "Sample site", "status": "active" }],
+      "nextCursor": null,
+      "completeResult": true
+    }
+  },
+  "draftRequest": {
+    "version": "v1",
+    "action": {
+      "kind": "project_estimate",
+      "input": {
+        "materials": "100", "labour": "50", "equipment": "0", "subcontractors": "0",
+        "overheads": "0", "revenue": "200", "contingencyPercent": "10", "overrunPercent": "20"
+      }
+    }
+  },
+  "draftExpected": { "status": 200, "body": { "version": "v1", "ok": true,
+    "data": { "status": "draft", "reviewRequired": true, "persistence": "transient",
+      "payload": { "totalCost": "16500", "profit": "3500" } } } }
+}

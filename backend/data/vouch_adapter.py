@@ -1,5 +1,10 @@
 """Authoritative Vouch application data-source adapter (contract v1.1).
 
+NOTE (AI-17): For the canonical Batch 4E wire specification
+(POST /api/ai/v2/financial-read and POST /api/ai/v1/drafts/prepare), see
+``backend/data/batch4e_contract.py``. This legacy adapter is preserved for
+backward compatibility with AI-13/AI-14/AI-15 tests.
+
 Connects to the main Vouch API only when VOUCH_API_BASE_URL is configured.
 Supports snapshot freshness, pagination, incomplete coverage, unavailable data,
 tenant context, and exact integer minor units / validated Decimal monetary values.

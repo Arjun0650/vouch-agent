@@ -1,26 +1,21 @@
-# Vouch AI <-> Main Vouch Contract Reconciliation (for Codex)
+# Vouch AI <-> Main Vouch Contract Reconciliation (AI-17 / Batch 4E)
 
-Version: `1.2.0` (AI-14)
-Status: **Draft — requires Codex confirmation before wiring live HTTP traffic.**
+Version: `2.0.0-proposal` (AI-17)
+Main Backend Checkpoint: `c21dc03f4ec1b7a8ada3a4d31635c415cf176e34`
+Source of Truth: [BATCH4E_AI_CONTRACT.md](BATCH4E_AI_CONTRACT.md) & [batch4e_contract.json](batch4e_contract.json)
 
-> **Important:** Nothing below assumes main Vouch internal TypeScript adapters or
-> a JWKS endpoint already exist as HTTP services.
-
-## 1. Confirmed vs Unconfirmed Items
-
-| Area | Status | Notes |
+## 1. Confirmed Wire Contract Status
+| Area | Status | Details |
 |---|---|---|
-| Vouch AI local endpoints (`/agent/chat`, `/copilot/*`, `/datasets/*`, `/history/*`, `/vendors`, `/bills`, `/memory*`) | **Implemented (AI repo)** | FastAPI service in `main.py` and `backend/routes/*.py`. |
-| Authoritative Vouch read API (`GET /api/v1/ai-data/{entity_type}`) | **Proposed (unconfirmed)** | Client ready in `backend/data/vouch_adapter.py`; fails closed until `VOUCH_API_BASE_URL` is configured. |
-| Asymmetric JWT (`RS256`/`ES256`) + JWKS (`/.well-known/jwks.json`) | **Proposed (unconfirmed)** | Verifier ready in `backend/auth.py` with `jku`/`x5u` rejection, bounded cache, and key rotation; requires optional `cryptography` pkg + final JWK handler once JWKS contract is confirmed. |
-| Authoritative consent ownership | **Unconfirmed** | Local SQLite `ai_consent_records` supports `unknown|granted|revoked|expired|unavailable` + `revocation_epoch`; confirm whether main Vouch will be the authoritative consent API. |
-| Controlled draft-action handoff endpoint | **Proposed (unconfirmed)** | AI emits `{status: "draft_proposed", requires_final_approval_in_vouch: true, payload}` only; never approves/executes payments. |
-| Minor-unit field naming (`amount_minor` vs `total_paise`) | **Unconfirmed** | AI expects exact integer minor units (`MoneyValue`); floats/booleans rejected. |
-| Pagination & snapshot semantics (`as_of`, `is_stale`, `is_complete`, `next_cursor`, `unavailable_reason`) | **Proposed (unconfirmed)** | AI refuses to sum incomplete/paginated responses as full totals (`safe_sum_minor_units`). |
+| `POST /api/ai/v2/financial-read` | **Implemented (AI client foundation, mocked)** | `backend/data/batch4e_contract.py` (`Batch4EFinancialClient`); no live HTTP listener yet. |
+| `POST /api/ai/v1/drafts/prepare` | **Implemented (AI client foundation, mocked)** | `backend/data/batch4e_contract.py` (`Batch4EDraftClient`); no live repository installed yet (`503` when `requestId` requires persistence). |
+| Resource aliases | **Aligned** | `vendors -> suppliers`, `sales_invoices -> invoices`; `purchase_bills` remains distinct; `bank_transactions` has no live source (`unavailable`). |
+| Monetary precision | **Aligned** | Exact base-10 integer `*Paise` strings (arbitrary precision, >`2^53`); `null` preserved and blocks `completeResult`; no JSON numbers/floats/booleans. |
+| Snapshot integrity | **Aligned** | Immutable `snapshotId` across pages, ordered unique `id`, `completeResult=false` per page on multi-page reads, `source_unverified` rejected for certification, max 10,000 rows, default 10s timeout, no auto-retry. |
+| Consent authority | **Fail-closed (blocked)** | Main app authoritative consent endpoint not yet operational; `ensure_authoritative_consent_available` fails closed. |
+| Authentication / JWKS | **Blocked (architecture owner)** | `iss`, `aud`, service identity, JWKS URL, and `cryptography` installation remain pending approval. |
 
-## 2. Decisions Requested from Codex
-1. Final HTTP base URL and route paths for the 22 entity types in `API_CONTRACT_V1.md`.
-2. Identity signing strategy (RS256/ES256 JWKS URL, `iss`, `aud`, claim names).
-3. Authoritative consent check endpoint (or signed consent claim / webhook revocation epoch).
-4. Draft-action submission endpoint and `Idempotency-Key` semantics.
-5. Exact minor-unit monetary field names and ISO-4217 currency conventions.
+## 2. Documented Discrepancies
+1. **`batch4e_contract.json` vs `BATCH4E_AI_CONTRACT.md`:** `draftExpected.body.data` omits `actionKind` and `reviewFlags` (including `"verify_source"`), whereas the prose contract specifies every response includes both fields. `validate_draft_response` enforces strict mode by default (`require_strict_envelope=True`).
+2. **Legacy `vouch_adapter.py` vs Batch 4E:** Older `GET /api/v1/ai-data/{entity_type}` interface is retained solely for AI-13/14/15 test compatibility; new integration work targets `backend/data/batch4e_contract.py`.
+3. **Consent fallback:** Local SQLite `ai_consent_records` must **not** substitute for main Vouch authoritative consent on live Batch 4E calls.

@@ -1,8 +1,9 @@
 # Vouch AI — Integration API Contract (v1)
 
-Version: `1.2.0`
+Version: `1.3.0` (AI-17 — Batch 4E client foundations aligned)
 For: Main Vouch Application (Codex / OpenCode Integration)
 Companion Reconciliation: [CODEX_CONTRACT_RECONCILIATION.md](CODEX_CONTRACT_RECONCILIATION.md)
+Batch 4E Spec: [BATCH4E_AI_CONTRACT.md](BATCH4E_AI_CONTRACT.md) (`backend/data/batch4e_contract.py`)
 
 > **Coordination Note:** Clearly distinguishes **Implemented AI endpoints** from
 > **Proposed main Vouch endpoints**. Internal TypeScript adapters in the main
