@@ -95,7 +95,7 @@ class AI17Batch4ETests(unittest.TestCase):
         self.assertEqual(payload, self.fixture["draftExpected"]["body"]["data"]["payload"])
 
         # Shared fixture draftExpected omits actionKind & reviewFlags (documented discrepancy).
-        validate_draft_response(self.fixture["draftExpected"]["body"], require_strict_envelope=False)
+        # Strict validation must reject the incomplete fixture without weakening the contract.
         with self.assertRaises(ContractValidationError):
             validate_draft_response(self.fixture["draftExpected"]["body"], require_strict_envelope=True)
 
@@ -224,7 +224,12 @@ class AI17Batch4ETests(unittest.TestCase):
         self.assertEqual(validate_financial_read_response(stale_ok)["state"], "stale")
 
         # Bank transactions unavailable
-        unavail = {"version": "v2", "state": "unavailable", "reason": "source_unavailable"}
+        unavail = {
+            "version": "v2",
+            "state": "unavailable",
+            "requestedKind": "bank_transactions",
+            "reason": "source_unavailable",
+        }
         self.assertEqual(validate_financial_read_response(unavail)["state"], "unavailable")
 
         # Multi-page read succeeds when snapshotId stays consistent and completeResult=False per page
@@ -253,7 +258,13 @@ class AI17Batch4ETests(unittest.TestCase):
             client_factory=lambda: fake_ok,
             consent_checker=lambda: True,
         )
-        agg = client.fetch_all_pages("vendors", limit=1)
+        agg = client.fetch_all_pages(
+            "vendors",
+            limit=1,
+            expected_business_id="biz-1",
+            now_ms=1767225660000,
+            max_age_ms=120000,
+        )
         self.assertEqual(len(agg["rows"]), 2)
         self.assertTrue(agg["authoritativeComplete"])
         self.assertTrue(fake_ok.calls[0][0].endswith("/api/ai/v2/financial-read"))

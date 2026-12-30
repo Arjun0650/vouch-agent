@@ -241,12 +241,28 @@ class AI13DurableTests(unittest.TestCase):
                 "records": [{"amount_minor": 1000}],
                 "is_complete": False,
                 "next_cursor": "abc",
-                "is_stale": True,
+                "is_stale": False,
             },
         )
         res_inc = safe_sum_minor_units(inc_env, "amount_minor")
         self.assertEqual(res_inc["status"], "incomplete")
         self.assertIsNone(res_inc["total_minor"])
+
+        # Stale snapshot must NOT produce a full total
+        stale_env = parse_envelope(
+            "purchase_bills",
+            "biz-1",
+            {
+                "business_id": "biz-1",
+                "records": [{"amount_minor": 1000}],
+                "is_complete": True,
+                "next_cursor": None,
+                "is_stale": True,
+            },
+        )
+        res_stale = safe_sum_minor_units(stale_env, "amount_minor")
+        self.assertEqual(res_stale["status"], "stale")
+        self.assertIsNone(res_stale["total_minor"])
 
         # Unavailable data returns explicit status
         unavail_env = parse_envelope(
@@ -257,8 +273,8 @@ class AI13DurableTests(unittest.TestCase):
         res_un = safe_sum_minor_units(unavail_env, "amount_minor")
         self.assertEqual(res_un["status"], "unavailable")
 
-        # Complete exact integer minor units sum cleanly
-        ok_env = parse_envelope(
+        # Null monetary value prevents certifying an authoritative total
+        null_env = parse_envelope(
             "purchase_bills",
             "biz-1",
             {
@@ -269,10 +285,26 @@ class AI13DurableTests(unittest.TestCase):
                 "is_stale": False,
             },
         )
+        res_null = safe_sum_minor_units(null_env, "amount_minor")
+        self.assertEqual(res_null["status"], "incomplete")
+        self.assertIsNone(res_null["total_minor"])
+        self.assertEqual(res_null["missing_values"], 1)
+
+        # Complete exact integer minor units sum cleanly when no values are missing
+        ok_env = parse_envelope(
+            "purchase_bills",
+            "biz-1",
+            {
+                "business_id": "biz-1",
+                "records": [{"amount_minor": 1000}, {"amount_minor": 2500}],
+                "is_complete": True,
+                "as_of": "2026-12-30T04:00:00Z",
+                "is_stale": False,
+            },
+        )
         res_ok = safe_sum_minor_units(ok_env, "amount_minor")
         self.assertEqual(res_ok["status"], "ok")
         self.assertEqual(res_ok["total_minor"], 3500)
-        self.assertEqual(res_ok["excluded_missing"], 1)
 
         # Float values are rejected to preserve exactness
         bad_env = parse_envelope("purchase_bills", "biz-1", [{"amount_minor": 10.5}])

@@ -158,3 +158,106 @@ def draft_customer_communication(
             f"due on {due_date}. Please let us know if you need any details."
         ),
     }
+
+
+def break_even_analysis(
+    fixed_costs_minor: int,
+    unit_price_minor: int,
+    unit_variable_cost_minor: int,
+) -> Dict[str, Any]:
+    """Deterministic break-even calculation using exact integer minor units."""
+    if isinstance(fixed_costs_minor, bool) or isinstance(unit_price_minor, bool) or isinstance(unit_variable_cost_minor, bool):
+        raise ValueError("Monetary minor-unit inputs must be integers, not booleans.")
+    contribution = unit_price_minor - unit_variable_cost_minor
+    if contribution <= 0:
+        return {
+            "record_type": "estimate",
+            "achievable": False,
+            "contribution_margin_minor": contribution,
+            "break_even_units": None,
+            "break_even_revenue_minor": None,
+        }
+    units = (fixed_costs_minor + contribution - 1) // contribution if fixed_costs_minor > 0 else 0
+    return {
+        "record_type": "estimate",
+        "achievable": True,
+        "contribution_margin_minor": contribution,
+        "break_even_units": units,
+        "break_even_revenue_minor": units * unit_price_minor,
+    }
+
+
+def working_capital_analysis(
+    current_assets_minor: int,
+    current_liabilities_minor: int,
+    monthly_burn_minor: int = 0,
+) -> Dict[str, Any]:
+    """Deterministic working-capital and runway estimate using integer minor units."""
+    net_wc = current_assets_minor - current_liabilities_minor
+    current_ratio = (
+        round(current_assets_minor / current_liabilities_minor, 2)
+        if current_liabilities_minor > 0
+        else None
+    )
+    runway_months = (
+        round(max(0, net_wc) / monthly_burn_minor, 2)
+        if monthly_burn_minor > 0
+        else None
+    )
+    return {
+        "record_type": "estimate",
+        "net_working_capital_minor": net_wc,
+        "current_ratio": current_ratio,
+        "runway_months": runway_months,
+        "healthy": net_wc >= 0 and (current_ratio is None or current_ratio >= 1.2),
+    }
+
+
+def project_profitability_comparison(
+    quoted_minor: int,
+    estimated_cost_minor: int,
+    actual_cost_minor: int,
+) -> Dict[str, Any]:
+    """Compare estimated vs actual project profitability without altering posted records."""
+    est_profit = quoted_minor - estimated_cost_minor
+    act_profit = quoted_minor - actual_cost_minor
+    cost_variance = actual_cost_minor - estimated_cost_minor
+    est_margin = round((est_profit / quoted_minor) * 100.0, 2) if quoted_minor > 0 else None
+    act_margin = round((act_profit / quoted_minor) * 100.0, 2) if quoted_minor > 0 else None
+    return {
+        "record_type": "estimate_vs_actual",
+        "estimated_profit_minor": est_profit,
+        "actual_profit_minor": act_profit,
+        "cost_variance_minor": cost_variance,
+        "estimated_margin_pct": est_margin,
+        "actual_margin_pct": act_margin,
+        "over_budget": cost_variance > 0,
+    }
+
+
+def milestone_summary(milestones: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Summarize milestone statuses and exact integer minor-unit totals."""
+    total_minor = 0
+    paid_minor = 0
+    pending_minor = 0
+    excluded_missing = 0
+    for item in milestones:
+        raw = item.get("amount_minor")
+        if raw is None:
+            excluded_missing += 1
+            continue
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise ValueError("milestone amount_minor must be an integer or null.")
+        total_minor += raw
+        if str(item.get("status") or "").lower() == "paid":
+            paid_minor += raw
+        else:
+            pending_minor += raw
+    return {
+        "record_type": "analysis",
+        "count": len(milestones),
+        "total_minor": total_minor,
+        "paid_minor": paid_minor,
+        "pending_minor": pending_minor,
+        "excluded_missing": excluded_missing,
+    }
